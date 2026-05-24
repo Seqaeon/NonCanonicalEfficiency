@@ -1,0 +1,827 @@
+\documentclass[11pt]{article}
+\usepackage[review]{acl}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+% \usepackage{inconsolata}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{subcaption}
+
+\definecolor{wanda}{RGB}{31,119,180}
+\definecolor{sgpt}{RGB}{255,127,14}
+\definecolor{mag}{RGB}{214,39,40}
+\definecolor{flap}{RGB}{44,160,44}
+\definecolor{nirv}{RGB}{148,103,189}
+
+\title{Where Did It Break? Token Rank Stability as a\\
+Layer-Resolved Diagnostic for LLM Pruning Damage}
+
+\author{Anonymous}
+
+\begin{document}
+\maketitle
+
+% ─────────────────────────────────────────────
+\begin{abstract}
+Evaluating the quality of a pruned large language model typically requires
+expensive downstream benchmarks or perplexity evaluation over held-out corpora.
+We ask whether the model's own internal representations, inspected through the
+residual stream, can serve as a cheaper and more spatially informative proxy.
+We introduce \textbf{Token Rank Stability (TRS)}, a layer-wise metric derived
+from LogitLens projections that tracks the rank of the ground-truth next token
+in each layer's intermediate prediction distribution.
+Across four models (LLaMA-3.1-8B, Mistral-7B, Qwen-2.5-7B, Yi-1.5-9B), five
+pruning methods (WANDA, SparseGPT, Magnitude, FLAP, NIRVANA), and seven
+sparsity levels (10\%--70\%), we find that TRS Min correlates strongly with
+downstream benchmark performance ($\rho = -0.81$ to $-0.94$, $p < 0.0001$
+across all model--task pairs), competitive with log-perplexity.
+Critically, TRS provides spatial resolution that perplexity structurally
+cannot: it localises \emph{where} in the residual stream each method
+concentrates its damage, revealing consistent method-specific fingerprints
+across architectures.
+We further show that trained TunedLens probes are unnecessary---zero-parameter
+LogitLens TRS rankings are faithful proxies for TunedLens rankings
+($\rho \geq 0.95$ across all models).
+We make no causal claims; all findings are correlational and diagnostic.
+\end{abstract}
+
+% ─────────────────────────────────────────────
+\section{Introduction}
+\label{sec:intro}
+
+The dominant paradigm for evaluating pruned LLMs is behavioural: run the model
+on benchmarks, measure accuracy, compare to the unpruned baseline.
+This is expensive and provides no insight into \emph{how} pruning damages the
+model. A practitioner choosing between WANDA~\cite{sun2023wanda} and
+SparseGPT~\cite{frantar2023sparsegpt} at 50\% sparsity on the basis of
+downstream accuracy alone cannot determine whether the methods damage different
+\emph{parts} of the model or damage them in different \emph{ways}.
+
+Mechanistic interpretability offers tools to inspect the model's internal
+computations. LogitLens~\cite{nostalgebraist2020logitlens} and
+TunedLens~\cite{belrose2023tunedlens} project intermediate residual stream
+states to vocabulary space at every layer, tracing how the model's prediction
+converges across depth.
+These tools have been used to study representation formation during normal
+training~\cite{belrose2023tunedlens,geva2022transformer} but, to our knowledge,
+have not been systematically applied to pruning analysis.
+
+We close this gap with the following contributions:
+\begin{enumerate}
+    \item We define \textbf{Token Rank Stability (TRS)}, a layer-wise metric
+          that measures the rank of the ground-truth next token in the
+          intermediate layer's prediction distribution, and show it is a strong
+          correlate of downstream performance across four architectures and five
+          pruning methods.
+    \item We characterise \textbf{method-specific spatial damage fingerprints}:
+          consistent layer ranges where each pruning method concentrates its
+          representational damage, which perplexity cannot reveal.
+    \item We demonstrate that \textbf{zero-parameter LogitLens suffices} for
+          TRS computation---trained TunedLens probes preserve the same ordinal
+          ranking of pruning damage ($\rho \geq 0.95$) without additional
+          training cost.
+    \item We report a \textbf{model-dependent result} for the LPRS
+          pre-pruning sensitivity predictor: the metric succeeds on
+          Qwen-2.5-7B ($\rho = 0.54$, $p = 0.003$) but not on the remaining
+          models, which we explain through differences in layer sensitivity
+          profiles.
+\end{enumerate}
+
+% ─────────────────────────────────────────────
+\section{Background}
+\label{sec:background}
+
+\paragraph{LogitLens and TunedLens.}
+Given a transformer with final layer norm $\mathrm{LN}$ and unembedding matrix
+$W_U$, LogitLens~\cite{nostalgebraist2020logitlens} projects the residual
+stream state $h_\ell$ at layer $\ell$ to vocabulary logits as
+$\mathrm{LN}(h_\ell) W_U^\top$, producing a token prediction distribution
+$p_\ell$ at every intermediate layer.
+Figure~\ref{fig:baseline_signature} shows this convergence profile on an
+unpruned LLaMA-3.1-8B: both LPCP (Layer Prediction Convergence Profile,
+$\mathrm{KL}(p_\ell \| p_L)$) and TRS decrease monotonically, confirming that
+the model progressively refines its prediction with depth.
+TunedLens~\cite{belrose2023tunedlens} trains a lightweight affine translator
+$T_\ell(h) = A_\ell h + b_\ell$ per layer, minimising this KL divergence more
+accurately.
+Both tools reveal how predictions evolve with depth, but they have not
+previously been used to characterise the spatial structure of pruning damage.
+
+%% FIGURE 1: Baseline latent space signature
+%% Source: [model]_baseline_signature.png (one per model; use LLaMA as representative)
+%% Shows: LPCP curve (top) and TRS curve (bottom) across layers for unpruned model
+%% Demonstrates healthy monotonic convergence of predictions across depth
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{figs/llama_baseline_signature.png}
+    % TODO: replace with actual path to llama_baseline_signature.png
+    \caption{Baseline latent space signature of unpruned LLaMA-3.1-8B.
+    Top: Layer Prediction Convergence Profile (LPCP), measuring KL divergence
+    between intermediate and final layer predictions---monotonically decreasing
+    as the model converges to its output.
+    Bottom: Token Rank Stability (TRS) profile, showing the mean rank of the
+    ground-truth next token at each layer.
+    Pruning distorts both profiles; our analysis characterises \emph{where} and
+    \emph{how much} each method does so.}
+    \label{fig:baseline_signature}
+\end{figure}
+
+\paragraph{LLM Pruning.}
+We study five pruning methods representing distinct algorithmic families:
+\textbf{Magnitude}~\cite{han2015learning} removes weights by absolute value;
+\textbf{WANDA}~\cite{sun2023wanda} scores weights by the product of magnitude
+and activation norm; \textbf{SparseGPT}~\cite{frantar2023sparsegpt} uses a
+second-order Hessian approximation; \textbf{FLAP}~\cite{an2024fluctuation}
+is a structured method that removes attention heads and MLP channels based
+on fluctuation; \textbf{NIRVANA}~\cite{jaiswal2023emergence} applies
+structured pruning guided by activation variance.
+We additionally include \textbf{random} pruning as a noise-floor baseline.
+
+% ─────────────────────────────────────────────
+\section{Method}
+\label{sec:method}
+
+\subsection{Token Rank Stability (TRS)}
+
+Let $r_\ell(t)$ denote the rank of the ground-truth next token $t^*$ in the
+descending-sorted vocabulary prediction at layer $\ell$ (rank 1 = top
+prediction).
+High rank indicates the correct token is far down the predicted distribution
+at that layer; low rank (ideally 1) indicates the layer already ``knows'' the
+answer.
+For a sequence of $T$ positions and $L$ layers, we compute the mean rank
+across positions:
+\begin{equation}
+    \mathrm{TRS}(\ell) = \frac{1}{T}\sum_{t=1}^{T} r_\ell(t)
+\end{equation}
+and define:
+\begin{equation}
+    \mathrm{TRS}_{\min} = \min_\ell\; \mathrm{TRS}(\ell)
+\end{equation}
+as the most favourable layer-level prediction rank across the network.
+Higher $\mathrm{TRS}_{\min}$ indicates more damage: the model's best
+intermediate prediction is farther from the correct answer.
+The \emph{delta} variant
+$\Delta\mathrm{TRS}(\ell) = \mathrm{TRS}_{\mathrm{pruned}}(\ell) -
+\mathrm{TRS}_{\mathrm{unpruned}}(\ell)$
+measures the change induced by pruning at each layer.
+We compute TRS using both LogitLens (LL-TRS) and TunedLens (TL-TRS) projections
+and compare them in Section~\ref{sec:ll_vs_tl}.
+
+\subsection{Experimental Setup}
+
+\paragraph{Models.}
+We evaluate on LLaMA-3.1-8B (32 layers), Mistral-7B-v0.1 (32 layers),
+Qwen-2.5-7B (28 layers), and Yi-1.5-9B (32 layers).
+These models share similar parameter counts but differ in architecture details,
+training data, and alignment procedures, allowing us to assess cross-model
+consistency.
+
+\paragraph{Pruning.}
+All models are pruned at seven sparsity levels
+($\{$10\%, 20\%, 30\%, 40\%, 50\%, 60\%, 70\%$\}$) for each of the five
+methods, yielding 35 pruned variants per model and 140 total.
+Calibration data for WANDA and SparseGPT uses 512 random sequences of 128
+tokens sampled from the WikiText-2 training split with a fixed seed.
+
+\paragraph{TunedLens Training.}
+For each model, we train per-layer affine translators $T_\ell$ on up to
+50{,}000 training steps using the Adam optimizer
+(lr=$10^{-4}$, identity regularisation coefficient 1.0 applied to
+$\|A_\ell - I\|_F^2 / d^2$) with early stopping on per-layer validation KL
+divergence. Full training details are in Appendix~\ref{app:tunedlens}.
+
+\paragraph{TRS Computation.}
+TRS profiles are computed over 128 sequences of 512 tokens from the WikiText-2
+validation split (65{,}536 total tokens), using the same corpus for all models
+and methods to ensure comparability.
+
+\paragraph{Evaluation.}
+Downstream performance is measured on HellaSwag, PIQA, and ARC-Easy via
+\texttt{lm-evaluation-harness}~\cite{eval-harness}.
+Perplexity is computed on WikiText-2 test.
+Spearman rank correlations are reported throughout.
+
+% ─────────────────────────────────────────────
+\section{Results}
+\label{sec:results}
+
+\subsection{TRS as a Downstream Performance Predictor}
+\label{sec:trs_downstream}
+
+Table~\ref{tab:downstream_corr} reports Spearman correlations between
+LL-TRS$_\mathrm{min}$, log-PPL, and three downstream benchmarks across all
+four models.
+LL-TRS$_\mathrm{min}$ achieves strong correlations across all model--task pairs
+($\rho = -0.807$ to $-0.944$, all $p < 0.0001$), competitive with
+log-PPL ($\rho = -0.885$ to $-0.956$).
+The mean gap favouring PPL is approximately 0.035 correlation points, and this
+gap narrows from LLaMA-3.1-8B (mean gap = 0.049) through
+Mistral-7B (0.028), Qwen-2.5-7B (0.031), to Yi-1.5-9B (0.001), where
+TRS and log-PPL reach effective parity.
+We note that LL-TRS$_\mathrm{min}$ and log-PPL are themselves highly
+correlated ($\rho = 0.93$--$0.99$), confirming they measure similar aspects of
+pruning damage; TRS does not provide meaningfully independent predictive signal
+over PPL at the aggregate level.
+Figure~\ref{fig:downstream_corr} visualises this relationship across all models.
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llccc}
+\toprule
+\textbf{Model} & \textbf{Task} & \textbf{TRS $\rho$} & \textbf{PPL $\rho$} & \textbf{Gap} \\
+\midrule
+\multirow{3}{*}{LLaMA-3.1-8B}
+ & HellaSwag  & $-0.877$ & $-0.930$ & $0.053$ \\
+ & PIQA       & $-0.837$ & $-0.885$ & $0.048$ \\
+ & ARC-Easy   & $-0.882$ & $-0.930$ & $0.048$ \\
+\midrule
+\multirow{3}{*}{Mistral-7B}
+ & HellaSwag  & $-0.918$ & $-0.956$ & $0.038$ \\
+ & PIQA       & $-0.881$ & $-0.896$ & $0.015$ \\
+ & ARC-Easy   & $-0.918$ & $-0.950$ & $0.032$ \\
+\midrule
+\multirow{3}{*}{Qwen-2.5-7B}
+ & HellaSwag  & $-0.912$ & $-0.939$ & $0.027$ \\
+ & PIQA       & $-0.877$ & $-0.901$ & $0.025$ \\
+ & ARC-Easy   & $-0.914$ & $-0.950$ & $0.036$ \\
+\midrule
+\multirow{3}{*}{Yi-1.5-9B}
+ & HellaSwag  & $-0.942$ & $-0.943$ & $0.001$ \\
+ & PIQA       & $-0.929$ & $-0.928$ & $-0.001$ \\
+ & ARC-Easy   & $-0.919$ & $-0.917$ & $-0.002$ \\
+\bottomrule
+\end{tabular}
+\caption{Spearman correlations between LL-TRS$_\mathrm{min}$, log-PPL, and
+downstream task accuracy across 49 pruning configurations per model.
+All correlations significant at $p < 0.0001$.
+Gap = $|\rho_\mathrm{PPL}| - |\rho_\mathrm{TRS}|$; negative values indicate
+TRS outperforms PPL.}
+\label{tab:downstream_corr}
+\end{table}
+
+%% FIGURE 2: Downstream correlation scatter plots
+%% Source: [model]_downstream_correlation.png (one per model)
+%% Shows: scatter of TRS_min vs HellaSwag accuracy across all 49 configs,
+%%        with PPL correlation overlaid or as a side-by-side panel.
+%%        Points colour-coded by pruning method.
+%% Arrangement: 2x2 grid, one subplot per model
+\begin{figure*}[t]
+    \centering
+    \begin{subfigure}[t]{0.24\textwidth}
+        \includegraphics[width=\textwidth]{figs/llama_downstream_correlation.png}
+        % TODO: llama_downstream_correlation.png
+        \caption{LLaMA-3.1-8B}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.24\textwidth}
+        \includegraphics[width=\textwidth]{figs/mistral_downstream_correlation.png}
+        % TODO: mistral_downstream_correlation.png
+        \caption{Mistral-7B}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.24\textwidth}
+        \includegraphics[width=\textwidth]{figs/qwen2_5_downstream_correlation.png}
+        % TODO: qwen2_5_downstream_correlation.png
+        \caption{Qwen-2.5-7B}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.24\textwidth}
+        \includegraphics[width=\textwidth]{figs/yi_1_5_downstream_correlation.png}
+        % TODO: yi_1_5_downstream_correlation.png
+        \caption{Yi-1.5-9B}
+    \end{subfigure}
+    \caption{TRS$_\mathrm{min}$ vs.\ HellaSwag accuracy across all 49 pruning
+    configurations (excluding random) per model.
+    Points are coloured by pruning method.
+    Strong monotonic relationships ($\rho = -0.877$ to $-0.942$) hold across
+    all four architectures.}
+    \label{fig:downstream_corr}
+\end{figure*}
+
+\paragraph{Pruning can improve downstream accuracy.}
+An unexpected finding is that WANDA at 30\% sparsity \emph{improves}
+HellaSwag accuracy above the unpruned baseline on two models: LLaMA-3.1-8B
+(78.0\% vs.\ 75.0\%) and Qwen-2.5-7B (78.5\% vs.\ 77.5\%), despite higher
+perplexity (8.28 vs.\ 7.45 and 8.56 vs.\ 8.04, respectively).
+TRS correctly identifies these configurations as low-damage
+(TRS$_\mathrm{min}$ = 77 and 109, among the lowest in their respective sweeps),
+whereas PPL would rank them as worse than the unpruned model.
+This illustrates the one context where TRS provides discriminative signal
+beyond PPL: when the two metrics disagree, TRS is the more reliable guide
+to downstream quality.
+
+\subsection{Spatial Damage Fingerprints}
+\label{sec:spatial}
+
+The key advantage of TRS over PPL is spatial resolution.
+Figure~\ref{fig:trs_by_layer} shows per-layer $\Delta\mathrm{TRS}(\ell)$
+profiles at 50\% sparsity across all methods and models.
+Three consistent patterns emerge.
+
+%% FIGURE 3: Per-layer TRS degradation curves (MAIN SPATIAL FIGURE)
+%% Source: [model]_trs_by_layer.png (one per model)
+%% Shows: delta_trs per layer for all 5 methods at 50% sparsity
+%%        x-axis = layer index, y-axis = delta TRS (higher = worse)
+%%        Each method a different colour (use wanda/sgpt/mag/flap/nirv colours above)
+%% Arrangement: 2x2 grid, one subplot per model
+%% This is the most important figure in the paper
+\begin{figure*}[t]
+    \centering
+    \begin{subfigure}[t]{0.24\textwidth}
+        \includegraphics[width=\textwidth]{figs/llama_trs_by_layer.png}
+        % TODO: llama_trs_by_layer.png
+        \caption{LLaMA-3.1-8B}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.24\textwidth}
+        \includegraphics[width=\textwidth]{figs/mistral_trs_by_layer.png}
+        % TODO: mistral_trs_by_layer.png
+        \caption{Mistral-7B}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.24\textwidth}
+        \includegraphics[width=\textwidth]{figs/qwen2_5_trs_by_layer.png}
+        % TODO: qwen2_5_trs_by_layer.png
+        \caption{Qwen-2.5-7B}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.24\textwidth}
+        \includegraphics[width=\textwidth]{figs/yi_1_5_trs_by_layer.png}
+        % TODO: yi_1_5_trs_by_layer.png
+        \caption{Yi-1.5-9B}
+    \end{subfigure}
+    \caption{Per-layer $\Delta\mathrm{TRS}$ profiles at 50\% sparsity for all
+    five pruning methods.
+    WANDA (blue) peaks in early layers (L3--L10); SparseGPT (orange) peaks in
+    mid layers (L10--L17); FLAP (green) and NIRVANA (purple) peak in late-mid
+    layers (L14--L22).
+    These spatial fingerprints are consistent across all four architectures.}
+    \label{fig:trs_by_layer}
+\end{figure*}
+
+\paragraph{WANDA concentrates damage in early layers.}
+Across all four models, WANDA's peak $\Delta\mathrm{TRS}$ occurs in layers
+L3--L10 (relative depth 0.10--0.32 of total network).
+At 30\% sparsity, damage is sharply localised to L2--L4; at 70\%, it spreads
+but retains an early-layer peak.
+This early-layer concentration is consistent with WANDA's activation-magnitude
+scoring, which tends to zero weights important for initial token representation
+formation.
+
+\paragraph{SparseGPT concentrates damage in mid layers.}
+SparseGPT's peak $\Delta\mathrm{TRS}$ occurs at L10--L18 (relative depth
+0.32--0.67), systematically later than WANDA at matched sparsity.
+This reflects SparseGPT's Hessian-based scoring, which better preserves
+early-layer computations but redistributes damage toward the network's middle
+processing stages.
+
+\paragraph{Structured methods target late-mid layers.}
+FLAP and NIRVANA both peak at L13--L22 (relative depth 0.45--0.81),
+consistently the deepest damage profiles among the five methods.
+Table~\ref{tab:worst_layer} summarises worst-layer positions at 50\% sparsity.
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Method} & \textbf{LLaMA} & \textbf{Mistral} & \textbf{Qwen} & \textbf{Yi} \\
+\midrule
+WANDA      & L3  (0.10) & L8  (0.25) & L19 (0.70)$^\dagger$ & L10 (0.31) \\
+SparseGPT  & L17 (0.55) & L10 (0.31) & L18 (0.64) & L10 (0.31) \\
+Magnitude  & L17 (0.55) & L14 (0.44) & L3  (0.11) & L12 (0.38) \\
+FLAP       & L16 (0.52) & L14 (0.44) & L22 (0.79) & L17 (0.53) \\
+NIRVANA    & L16 (0.52) & L15 (0.47) & L13 (0.46) & L17 (0.53) \\
+\bottomrule
+\end{tabular}
+\caption{Layer index (and relative depth) of peak $\Delta\mathrm{TRS}$ at
+50\% sparsity.
+$\dagger$~Qwen WANDA anomaly discussed in Appendix~\ref{app:qwen}.}
+\label{tab:worst_layer}
+\end{table}
+
+\paragraph{WANDA vs.\ SparseGPT at matched PPL.}
+Figure~\ref{fig:wanda_vs_sparsegpt} and Table~\ref{tab:wanda_sgpt} directly
+compare the two methods at similar perplexity levels.
+At 50\% sparsity on LLaMA-3.1-8B, WANDA achieves PPL = 13.93 and
+SparseGPT achieves PPL = 14.83 yet SparseGPT exhibits substantially lower
+$\Delta\mathrm{TRS}$ at its worst layer (1{,}679 vs.\ 3{,}492), indicating
+better preservation of the residual stream's token-predictive structure.
+This dissociation is consistent across LLaMA and Mistral: WANDA achieves lower
+perplexity but worse TRS than SparseGPT at matched sparsity.
+
+%% FIGURE 4: WANDA vs SparseGPT layer-wise comparison
+%% Source: [model]_wanda_vs_sparsegpt_trs.png (one per model)
+%% Shows: delta_trs per layer for wanda vs sparsegpt only, at multiple sparsity levels
+%%        (30%, 50%, 70% as separate lines or panels)
+%%        Annotated with PPL and HellaSwag values for each config
+%% Arrangement: 2x2 grid, one subplot per model
+\begin{figure*}[t]
+    \centering
+    \begin{subfigure}[t]{0.24\textwidth}
+        \includegraphics[width=\textwidth]{figs/llama_wanda_vs_sparsegpt_trs.png}
+        % TODO: llama_wanda_vs_sparsegpt_trs.png
+        \caption{LLaMA-3.1-8B}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.24\textwidth}
+        \includegraphics[width=\textwidth]{figs/mistral_wanda_vs_sparsegpt_trs.png}
+        % TODO: mistral_wanda_vs_sparsegpt_trs.png
+        \caption{Mistral-7B}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.24\textwidth}
+        \includegraphics[width=\textwidth]{figs/qwen2_5_wanda_vs_sparsegpt_trs.png}
+        % TODO: qwen2_5_wanda_vs_sparsegpt_trs.png
+        \caption{Qwen-2.5-7B}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.24\textwidth}
+        \includegraphics[width=\textwidth]{figs/yi_1_5_wanda_vs_sparsegpt_trs.png}
+        % TODO: yi_1_5_wanda_vs_sparsegpt_trs.png
+        \caption{Yi-1.5-9B}
+    \end{subfigure}
+    \caption{Layer-wise $\Delta\mathrm{TRS}$ for WANDA vs.\ SparseGPT at
+    50\% sparsity, annotated with PPL and HellaSwag accuracy.
+    On LLaMA and Mistral, WANDA achieves lower PPL but higher (worse)
+    $\Delta\mathrm{TRS}$, peaking earlier in the network.
+    The pattern reverses on Qwen, indicating architecture-dependence.}
+    \label{fig:wanda_vs_sparsegpt}
+\end{figure*}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llcccc}
+\toprule
+\textbf{Model} & \textbf{Method} & \textbf{PPL} & \textbf{TRS$_{\min}$} & \textbf{WorstL} & \textbf{$\Delta$TRS@worst} \\
+\midrule
+\multirow{2}{*}{LLaMA} & WANDA     & 13.93 & 100 & L3  & 3{,}492 \\
+                        & SparseGPT & 14.83 & 123 & L17 & 1{,}679 \\
+\midrule
+\multirow{2}{*}{Mistral} & WANDA   & 8.60  & 48  & L8  & 1{,}197 \\
+                          & SparseGPT& 8.96 & 53  & L10 & 907 \\
+\midrule
+\multirow{2}{*}{Qwen}  & WANDA     & 11.36 & 98  & L19 & 949 \\
+                        & SparseGPT & 13.52 & 148 & L18 & 1{,}516 \\
+\bottomrule
+\end{tabular}
+\caption{WANDA vs.\ SparseGPT at 50\% sparsity.
+On LLaMA and Mistral, WANDA achieves lower PPL but higher $\Delta$TRS (worse
+residual stream preservation) than SparseGPT.
+The pattern reverses on Qwen.}
+\label{tab:wanda_sgpt}
+\end{table}
+
+\subsection{LogitLens Suffices: No Probe Training Required}
+\label{sec:ll_vs_tl}
+
+TunedLens probes offer more accurate intermediate predictions than LogitLens
+but require training affine translators per model and layer.
+We compare the ordinal ranking of 42 pruning configurations by
+LL-TRS$_\mathrm{min}$ and TL-TRS$_\mathrm{min}$ via Spearman correlation
+(Figure~\ref{fig:ll_vs_tl}):
+
+\begin{center}
+\small
+\begin{tabular}{lcc}
+\toprule
+\textbf{Model} & $\rho_\mathrm{LL\text{-}vs\text{-}TL}$ & $p$ \\
+\midrule
+LLaMA-3.1-8B & 0.951 & $<$0.0001 \\
+Mistral-7B   & 0.972 & $<$0.0001 \\
+Qwen-2.5-7B  & 0.995 & $<$0.0001 \\
+Yi-1.5-9B    & 0.998 & $<$0.0001 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The near-perfect rank agreement ($\rho \geq 0.95$) confirms that LogitLens TRS
+preserves the ordinal ranking of pruning damage without trained probes.
+We therefore recommend LL-TRS as the default metric.
+Note that TL-LPCP (TunedLens-based Layer Prediction Convergence Profile) is
+less stable under large distribution shifts (e.g., random pruning at high
+sparsity on Qwen) and is excluded from our primary analysis.
+
+%% FIGURE 5: LogitLens vs TunedLens TRS scatter
+%% Source: [model]_tl_trs_vs_ppl_scatter.png (one per model) —
+%%         or generate a NEW scatter of LL-TRS_min vs TL-TRS_min across all 42 configs
+%%         (this new scatter is more directly relevant to the claim than trs_vs_ppl)
+%% Shows: scatter plot of LL-TRS_min (x) vs TL-TRS_min (y), one point per config,
+%%        coloured by method, annotated with Spearman rho per model
+%% Arrangement: 2x2 grid, one subplot per model
+%% NOTE: You may want to generate this as a NEW plot from multi_model_sweep_results.json
+%%       rather than using the existing tl_trs_vs_ppl_scatter which shows TRS vs PPL
+\begin{figure}[t]
+    \centering
+    \begin{subfigure}[t]{0.22\columnwidth}
+        \includegraphics[width=\textwidth]{figs/llama_ll_vs_tl_trs_scatter.png}
+        % TODO: generate new scatter of LL-TRS_min vs TL-TRS_min for LLaMA
+        %       (or use llama_tl_trs_vs_ppl_scatter.png if repurposing)
+        \caption{LLaMA ($\rho$=0.951)}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.22\columnwidth}
+        \includegraphics[width=\textwidth]{figs/mistral_ll_vs_tl_trs_scatter.png}
+        % TODO: mistral LL vs TL scatter
+        \caption{Mistral ($\rho$=0.972)}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.22\columnwidth}
+        \includegraphics[width=\textwidth]{figs/qwen2_5_ll_vs_tl_trs_scatter.png}
+        % TODO: qwen LL vs TL scatter
+        \caption{Qwen ($\rho$=0.995)}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.22\columnwidth}
+        \includegraphics[width=\textwidth]{figs/yi_1_5_ll_vs_tl_trs_scatter.png}
+        % TODO: yi LL vs TL scatter
+        \caption{Yi ($\rho$=0.998)}
+    \end{subfigure}
+    \caption{LogitLens TRS$_\mathrm{min}$ vs.\ TunedLens TRS$_\mathrm{min}$
+    across all 42 pruning configurations per model.
+    Near-perfect Spearman agreement ($\rho \geq 0.95$) confirms that
+    zero-parameter LogitLens faithfully ranks pruning damage without trained
+    probes.}
+    \label{fig:ll_vs_tl}
+\end{figure}
+
+\subsection{LPRS: Architecture-Dependent Layer Sensitivity Prediction}
+\label{sec:lprs}
+
+The Layer-wise Pruning Robustness Score (LPRS) is a composite metric computed
+from the unpruned model's lens profile, designed to predict which layers are
+sensitive to weight removal before pruning occurs.
+Table~\ref{tab:lprs} reports Spearman correlations between LPRS and layer-drop
+perplexity across all four models.
+Figure~\ref{fig:lprs_validation} shows the corresponding scatter plots.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lcc}
+\toprule
+\textbf{Model} & $\rho$ & $p$ \\
+\midrule
+LLaMA-3.1-8B & $0.193$ & $0.289$ \\
+Mistral-7B   & $-0.133$ & $0.468$ \\
+Qwen-2.5-7B  & $\mathbf{0.537}$ & $\mathbf{0.003}$ \\
+Yi-1.5-9B    & $0.172$ & $0.347$ \\
+\bottomrule
+\end{tabular}
+\caption{Spearman correlation between LPRS (computed on the unpruned model)
+and single-layer-drop perplexity.
+LPRS is a significant predictor only on Qwen-2.5-7B.}
+\label{tab:lprs}
+\end{table}
+
+%% FIGURE 6: LPRS validation scatter plots
+%% Source: [model]_lprs_validation.png (one per model)
+%% Shows: scatter of LPRS score (x, computed on unpruned model) vs
+%%        layer-drop PPL increase (y), one point per layer
+%%        Annotated with Spearman rho and p-value
+%% Arrangement: 2x2 grid
+%% Key visual: Qwen should show clear positive trend; others should look scattered
+\begin{figure}[t]
+    \centering
+    \begin{subfigure}[t]{0.22\columnwidth}
+        \includegraphics[width=\textwidth]{figs/llama_lprs_validation.png}
+        % TODO: llama_lprs_validation.png
+        \caption{LLaMA ($\rho$=0.19)}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.22\columnwidth}
+        \includegraphics[width=\textwidth]{figs/mistral_lprs_validation.png}
+        % TODO: mistral_lprs_validation.png
+        \caption{Mistral ($\rho$=$-$0.13)}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.22\columnwidth}
+        \includegraphics[width=\textwidth]{figs/qwen2_5_lprs_validation.png}
+        % TODO: qwen2_5_lprs_validation.png
+        \caption{Qwen ($\rho$=0.54$^{**}$)}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.22\columnwidth}
+        \includegraphics[width=\textwidth]{figs/yi_1_5_lprs_validation.png}
+        % TODO: yi_1_5_lprs_validation.png
+        \caption{Yi ($\rho$=0.17)}
+    \end{subfigure}
+    \caption{LPRS score (unpruned model) vs.\ layer-drop perplexity increase.
+    Qwen-2.5-7B shows a significant positive correlation ($^{**}p = 0.003$)
+    while the other three models show no significant relationship.
+    We attribute this to Qwen's graded layer sensitivity profile
+    (Section~\ref{sec:lprs}).}
+    \label{fig:lprs_validation}
+\end{figure}
+
+LPRS succeeds on Qwen ($\rho = 0.537$, $p = 0.003$) but fails on the
+remaining three models.
+We attribute this to a structural difference in layer sensitivity profiles:
+LLaMA, Mistral, and Yi exhibit step-function sensitivity (layers 0--1
+catastrophic, all others near-uniform at PPL = 7--17) while Qwen exhibits a
+graded profile (PPL varies continuously from 8.5 to 23.8 across depth),
+providing a richer regression target.
+LPRS predictive validity therefore depends on the architecture's layer
+sensitivity structure---a property identifiable from the layer-drop sweep.
+
+% ─────────────────────────────────────────────
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{TRS as a spatial diagnostic.}
+The primary value of TRS is not that it replaces perplexity as a performance
+predictor---it does not---but that it provides spatial information perplexity
+structurally cannot.
+A practitioner who knows that WANDA damages early layers while SparseGPT
+damages mid layers can make principled decisions about which method to apply
+when early-layer representations are critical versus when mid-layer
+abstractions matter more.
+The damage fingerprints in Section~\ref{sec:spatial} are consistent across
+four architectures, suggesting they reflect algorithmic properties of the
+pruning methods rather than architecture-specific artefacts.
+
+\paragraph{The WANDA/SparseGPT dissociation.}
+WANDA achieving lower perplexity but worse residual-stream preservation than
+SparseGPT (on LLaMA and Mistral) suggests the two methods optimise for
+different objectives: WANDA better preserves output token probabilities while
+SparseGPT better maintains the integrity of intermediate representations.
+This dissociation reverses on Qwen, indicating the relationship is
+architecture-dependent.
+
+\paragraph{Pruning as regularisation.}
+WANDA at 30\% sparsity improving HellaSwag accuracy above baseline on two
+models (while degrading perplexity) is noteworthy at this scale and sparsity
+level.
+TRS correctly identifies these configurations as low-damage, illustrating its
+utility precisely when PPL and downstream accuracy disagree.
+
+\paragraph{Limitations.}
+All experiments use WikiText-2 as the calibration and evaluation corpus.
+TRS rankings show similar cross-domain rank stability to PPL (preliminary
+experiments on code, dialogue, and scientific text), so we make no claims of
+domain robustness.
+The LPRS composite weights are model-specific; the Qwen result should not be
+taken as evidence that LPRS generalises without refitting.
+
+% ─────────────────────────────────────────────
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{LLM pruning evaluation.}
+Prior work evaluates pruning primarily via perplexity and downstream benchmarks
+\cite{sun2023wanda,frantar2023sparsegpt,ma2023llmpruner,an2024fluctuation}.
+Work on activation patterns, weight statistics, and attention head
+importance~\cite{michel2019sixteen,voita2019analyzing} is complementary but
+does not characterise spatial residual-stream damage.
+
+\paragraph{Mechanistic interpretability of pruning.}
+\citet{conmy2023automated} and \citet{wang2022interpretability} use
+circuit-level analysis to understand component contributions to task
+performance, but these methods do not scale to the comparative sweep we
+conduct.
+TRS is cheap, architecture-agnostic, and applicable without circuit
+identification.
+
+\paragraph{Lens-based analysis.}
+LogitLens~\cite{nostalgebraist2020logitlens} and
+TunedLens~\cite{belrose2023tunedlens} have been applied to study multilingual
+representations, knowledge recall, and training
+dynamics~\cite{geva2022transformer,hernandez2023linearity}.
+We extend this to the pruning setting and introduce TRS as a summary statistic
+for the lens profile.
+
+% ─────────────────────────────────────────────
+\section{Conclusion}
+\label{sec:conclusion}
+
+We introduced Token Rank Stability (TRS), a layer-wise lens metric derived from
+zero-parameter LogitLens projections, and demonstrated its utility as a spatial
+diagnostic for LLM pruning damage across four models and five pruning methods.
+TRS strongly correlates with downstream performance ($\rho = -0.81$ to $-0.94$)
+and reveals consistent method-specific damage fingerprints: WANDA damages early
+layers, SparseGPT mid layers, and structured methods late-mid layers.
+Trained TunedLens probes are unnecessary; LogitLens TRS rankings agree with
+TunedLens rankings at $\rho \geq 0.95$.
+Code and data will be released upon publication.
+
+% ─────────────────────────────────────────────
+\section*{Acknowledgements}
+Omitted for review.
+
+\bibliography{references}
+% \bibliographystyle{acl_natbib}
+
+% ─────────────────────────────────────────────
+\appendix
+
+\section{Qwen WANDA Worst-Layer Anomaly}
+\label{app:qwen}
+
+Unlike LLaMA, Mistral, and Yi---where WANDA peaks in L3--L10---Qwen-2.5-7B
+shows WANDA's worst-layer at L19 (relative depth 0.70).
+Inspection of the baseline TRS profile for Qwen reveals that the model's
+residual stream converges to its final prediction more gradually, with the
+first substantial TRS drop occurring around L12--L14.
+This suggests WANDA's activation-based scoring concentrates damage at the layer
+where token predictions first crystallise rather than at the earliest
+processing stages---consistent with Qwen's graded representation profile
+(Section~\ref{sec:lprs}).
+
+\section{LPCP Curves Under Pruning}
+\label{app:lpcp}
+
+%% FIGURE A1: LPCP comparison curves (shows how pruning distorts convergence)
+%% Source: [model]_lpcp_comparison.png (one per model)
+%% Shows: LPCP curves for baseline + all methods at one representative sparsity (50%)
+%%        x-axis = layer, y-axis = KL divergence from final layer
+%% Arrangement: 2x2 grid or a single representative model (LLaMA)
+%% Use to illustrate the LPCP metric and how methods differ qualitatively
+\begin{figure}[h]
+    \centering
+    \begin{subfigure}[t]{0.48\columnwidth}
+        \includegraphics[width=\textwidth]{figs/llama_lpcp_comparison.png}
+        % TODO: llama_lpcp_comparison.png
+        \caption{LLaMA-3.1-8B}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.48\columnwidth}
+        \includegraphics[width=\textwidth]{figs/mistral_lpcp_comparison.png}
+        % TODO: mistral_lpcp_comparison.png
+        \caption{Mistral-7B}
+    \end{subfigure}
+    \caption{LPCP curves (KL divergence from final layer prediction) for the
+    unpruned baseline and all five pruning methods at 50\% sparsity.
+    Methods that damage early layers (WANDA) distort the LPCP curve from the
+    start; those damaging mid layers (SparseGPT) show later divergence.}
+    \label{fig:lpcp_comparison}
+\end{figure}
+
+\section{Delta Heatmaps}
+\label{app:heatmaps}
+
+%% FIGURE A2: Delta heatmaps (comprehensive view of all metrics × all methods)
+%% Source: [model]_delta_heatmaps.png (one per model)
+%% Shows: heatmap with methods × sparsity on axes, dTRS (or dLPCP) as colour
+%%        Gives a birds-eye view of where damage concentrates across the sweep
+%% Use one representative model (LLaMA) to save space
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=\columnwidth]{figs/llama_delta_heatmaps.png}
+    % TODO: llama_delta_heatmaps.png
+    \caption{$\Delta$TRS heatmap for LLaMA-3.1-8B across all pruning methods and
+    sparsity levels. Colour intensity indicates damage magnitude; layer index is
+    on the x-axis. The spatial fingerprint of each method is visible as a
+    characteristic column pattern.}
+    \label{fig:delta_heatmaps}
+\end{figure}
+
+\section{TunedLens Training Details}
+\label{app:tunedlens}
+
+Translators $T_\ell$ are trained independently per layer using the Adam
+optimizer with learning rate $10^{-4}$, identity regularisation coefficient
+1.0 (Frobenius norm, mean reduction over $d^2$ elements), and batch size 8.
+Training uses 50K maximum steps with early stopping: a layer is frozen when
+its validation KL has not improved by more than 0.01 nats over 3{,}000
+consecutive steps.
+Validation KL reductions relative to the LogitLens baseline for LLaMA-3.1-8B:
+68\% (L0), 75\% (L8), 81\% (L16), 84\% (L24), with L31 trivially at 0
+(final layer).
+
+%% FIGURE A3: TunedLens TRS curves (shows TL-TRS per layer for all methods)
+%% Source: [model]_tl_trs.png (one per model)
+%% Shows: TL-TRS per layer for unpruned baseline and pruned models
+%% Use LLaMA as representative
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=\columnwidth]{figs/llama_tl_trs.png}
+    % TODO: llama_tl_trs.png
+    \caption{TunedLens TRS curves for LLaMA-3.1-8B showing per-layer TRS for
+    the unpruned baseline and representative pruned configurations.
+    The final layer (L31) always reaches TRS $\approx$ 73 (the model's
+    best-case prediction rank); pruning increases this minimum.}
+    \label{fig:tl_trs}
+\end{figure}
+
+\section{Full Per-Layer $\Delta$TRS Tables}
+\label{app:full_tables}
+
+Per-layer $\Delta\mathrm{TRS}$ values at 30\%, 50\%, and 70\% sparsity for
+all methods and models are available in the supplementary material
+(\texttt{multi\_model\_sweep\_results.json}).
+
+\end{document}

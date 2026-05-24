@@ -1,0 +1,599 @@
+\relax 
+\bibstyle{acl_natbib}
+\providecommand\hyper@newdestlabel[2]{}
+\providecommand\HyField@AuxAddToFields[1]{}
+\providecommand\HyField@AuxAddToCoFields[2]{}
+\citation{sun2023wanda}
+\citation{frantar2023sparsegpt}
+\citation{nostalgebraist2020logitlens}
+\citation{belrose2023tunedlens}
+\citation{belrose2023tunedlens,geva2022transformer}
+\@LN@col{1}
+\@LN{0}{0}
+\@LN{1}{0}
+\@LN{2}{0}
+\@LN{3}{0}
+\@LN{4}{0}
+\@LN{5}{0}
+\@LN{6}{0}
+\@LN{7}{0}
+\@LN{8}{0}
+\@LN{9}{0}
+\@LN{10}{0}
+\@LN{11}{0}
+\@LN{12}{0}
+\@LN{13}{0}
+\@LN{14}{0}
+\@LN{15}{0}
+\@LN{16}{0}
+\@LN{17}{0}
+\@LN{18}{0}
+\@LN{19}{0}
+\@LN{20}{0}
+\@LN{21}{0}
+\@LN{22}{0}
+\@LN{23}{0}
+\@LN{24}{0}
+\@LN{25}{0}
+\@LN{26}{0}
+\@LN{27}{0}
+\@LN{28}{0}
+\@LN{29}{0}
+\@LN{30}{0}
+\@LN{31}{0}
+\@LN{32}{0}
+\@writefile{toc}{\contentsline {section}{\numberline {1}Introduction}{1}{section.1}\protected@file@percent }
+\newlabel{sec:intro}{{1}{1}{Introduction}{section.1}{}}
+\@LN{33}{0}
+\@LN{34}{0}
+\@LN{35}{0}
+\@LN{36}{0}
+\@LN{37}{0}
+\@LN{38}{0}
+\@LN{39}{0}
+\@LN{40}{0}
+\@LN{41}{0}
+\@LN@col{2}
+\@LN{42}{0}
+\@LN{43}{0}
+\@LN{44}{0}
+\@LN{45}{0}
+\@LN{46}{0}
+\@LN{47}{0}
+\@LN{48}{0}
+\@LN{49}{0}
+\@LN{50}{0}
+\@LN{51}{0}
+\@LN{52}{0}
+\@LN{53}{0}
+\@LN{54}{0}
+\@LN{55}{0}
+\@LN{56}{0}
+\@LN{57}{0}
+\@LN{58}{0}
+\@LN{59}{0}
+\@LN{60}{0}
+\@LN{61}{0}
+\@LN{62}{0}
+\@LN{63}{0}
+\@LN{64}{0}
+\@LN{65}{0}
+\@LN{66}{0}
+\@LN{67}{0}
+\@LN{68}{0}
+\@LN{69}{0}
+\@LN{70}{0}
+\@LN{71}{0}
+\@LN{72}{0}
+\@LN{73}{0}
+\@LN{74}{0}
+\@LN{75}{0}
+\@LN{76}{0}
+\@LN{77}{0}
+\@LN{78}{0}
+\@LN{79}{0}
+\citation{nostalgebraist2020logitlens}
+\citation{belrose2023tunedlens}
+\citation{han2015learning}
+\citation{sun2023wanda}
+\citation{frantar2023sparsegpt}
+\citation{an2024fluctuation}
+\citation{jaiswal2023emergence}
+\@LN@col{1}
+\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces Baseline latent space signature of unpruned LLaMA-3.1-8B. Top: Layer Prediction Convergence Profile (LPCP), measuring KL divergence between intermediate and final layer predictions---monotonically decreasing as the model converges to its output. Bottom: Token Rank Stability (TRS) profile, showing the mean rank of the ground-truth next token at each layer. Pruning distorts both profiles; our analysis characterises \emph  {where} and \emph  {how much} each method does so.}}{2}{figure.caption.2}\protected@file@percent }
+\providecommand*\caption@xref[2]{\@setref\relax\@undefined{#1}}
+\newlabel{fig:baseline_signature}{{1}{2}{Baseline latent space signature of unpruned LLaMA-3.1-8B. Top: Layer Prediction Convergence Profile (LPCP), measuring KL divergence between intermediate and final layer predictions---monotonically decreasing as the model converges to its output. Bottom: Token Rank Stability (TRS) profile, showing the mean rank of the ground-truth next token at each layer. Pruning distorts both profiles; our analysis characterises \emph {where} and \emph {how much} each method does so}{figure.caption.2}{}}
+\@LN{80}{1}
+\@writefile{toc}{\contentsline {section}{\numberline {2}Background}{2}{section.2}\protected@file@percent }
+\newlabel{sec:background}{{2}{2}{Background}{section.2}{}}
+\@writefile{toc}{\contentsline {paragraph}{LogitLens and TunedLens.}{2}{section*.1}\protected@file@percent }
+\@LN{81}{1}
+\@LN{82}{1}
+\@LN{83}{1}
+\@LN{84}{1}
+\@LN{85}{1}
+\@LN{86}{1}
+\@LN{87}{1}
+\@LN{88}{1}
+\@LN{89}{1}
+\@LN{90}{1}
+\@LN{91}{1}
+\@LN{92}{1}
+\@LN{93}{1}
+\@LN{94}{1}
+\@LN{95}{1}
+\@LN{96}{1}
+\@LN{97}{1}
+\@LN{98}{1}
+\@writefile{toc}{\contentsline {paragraph}{LLM Pruning.}{2}{section*.3}\protected@file@percent }
+\@LN{99}{1}
+\@LN{100}{1}
+\@LN{101}{1}
+\@LN{102}{1}
+\@LN{103}{1}
+\@LN{104}{1}
+\@LN{105}{1}
+\@LN{106}{1}
+\@LN{107}{1}
+\@LN{108}{1}
+\@LN@col{2}
+\@LN{109}{1}
+\@LN{110}{1}
+\@LN{111}{1}
+\@LN{112}{1}
+\@writefile{toc}{\contentsline {section}{\numberline {3}Method}{2}{section.3}\protected@file@percent }
+\newlabel{sec:method}{{3}{2}{Method}{section.3}{}}
+\@LN{113}{1}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.1}Token Rank Stability (TRS)}{2}{subsection.3.1}\protected@file@percent }
+\@LN{114}{1}
+\@LN{115}{1}
+\@LN{116}{1}
+\@LN{117}{1}
+\@LN{118}{1}
+\@LN{119}{1}
+\@LN{120}{1}
+\@LN{121}{1}
+\@LN{122}{1}
+\@LN{123}{1}
+\@LN{124}{1}
+\@LN{125}{1}
+\@LN{126}{1}
+\@LN{127}{1}
+\@LN{128}{1}
+\@LN{129}{1}
+\@LN{130}{1}
+\@LN{131}{1}
+\@LN{132}{1}
+\@LN{133}{1}
+\@LN{134}{1}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.2}Experimental Setup}{2}{subsection.3.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Models.}{2}{section*.4}\protected@file@percent }
+\@LN{135}{1}
+\@LN{136}{1}
+\@LN{137}{1}
+\@LN{138}{1}
+\@LN{139}{1}
+\@LN{140}{1}
+\@LN{141}{1}
+\@writefile{toc}{\contentsline {paragraph}{Pruning.}{2}{section*.5}\protected@file@percent }
+\@LN{142}{1}
+\@LN{143}{1}
+\@LN{144}{1}
+\@LN{145}{1}
+\@LN{146}{1}
+\@LN{147}{1}
+\@LN{148}{1}
+\@writefile{toc}{\contentsline {paragraph}{TunedLens Training.}{2}{section*.6}\protected@file@percent }
+\@LN{149}{1}
+\@LN{150}{1}
+\@LN{151}{1}
+\@LN{152}{1}
+\citation{eval-harness}
+\@LN@col{1}
+\@LN{153}{2}
+\@LN{154}{2}
+\@LN{155}{2}
+\@writefile{toc}{\contentsline {paragraph}{TRS Computation.}{3}{section*.7}\protected@file@percent }
+\@LN{156}{2}
+\@LN{157}{2}
+\@LN{158}{2}
+\@LN{159}{2}
+\@LN{160}{2}
+\@writefile{toc}{\contentsline {paragraph}{Evaluation.}{3}{section*.8}\protected@file@percent }
+\@LN{161}{2}
+\@LN{162}{2}
+\@LN{163}{2}
+\@LN{164}{2}
+\@LN{165}{2}
+\@LN{166}{2}
+\@writefile{toc}{\contentsline {section}{\numberline {4}Results}{3}{section.4}\protected@file@percent }
+\newlabel{sec:results}{{4}{3}{Results}{section.4}{}}
+\@LN{167}{2}
+\@LN{168}{2}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.1}TRS as a Downstream Performance Predictor}{3}{subsection.4.1}\protected@file@percent }
+\newlabel{sec:trs_downstream}{{4.1}{3}{TRS as a Downstream Performance Predictor}{subsection.4.1}{}}
+\@LN{169}{2}
+\@LN{170}{2}
+\@LN{171}{2}
+\@LN{172}{2}
+\@LN{173}{2}
+\@LN{174}{2}
+\@LN{175}{2}
+\@LN{176}{2}
+\@LN{177}{2}
+\@LN{178}{2}
+\@LN{179}{2}
+\@LN{180}{2}
+\@LN{181}{2}
+\@LN{182}{2}
+\@LN{183}{2}
+\@LN{184}{2}
+\@LN{185}{2}
+\@writefile{toc}{\contentsline {paragraph}{Pruning can improve downstream accuracy.}{3}{section*.11}\protected@file@percent }
+\@LN{186}{2}
+\@LN{187}{2}
+\@LN{188}{2}
+\@LN{189}{2}
+\@LN{190}{2}
+\@LN{191}{2}
+\@LN{192}{2}
+\@LN{193}{2}
+\@LN{194}{2}
+\@LN{195}{2}
+\@LN{196}{2}
+\@LN{197}{2}
+\@LN{198}{2}
+\@LN{199}{2}
+\@LN@col{2}
+\@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces Spearman correlations between LL-TRS$_\mathrm  {min}$, log-PPL, and downstream task accuracy across 49 pruning configurations per model. All correlations significant at $p < 0.0001$. Gap = $|\rho _\mathrm  {PPL}| - |\rho _\mathrm  {TRS}|$; negative values indicate TRS outperforms PPL.}}{3}{table.caption.9}\protected@file@percent }
+\newlabel{tab:downstream_corr}{{1}{3}{Spearman correlations between LL-TRS$_\mathrm {min}$, log-PPL, and downstream task accuracy across 49 pruning configurations per model. All correlations significant at $p < 0.0001$. Gap = $|\rho _\mathrm {PPL}| - |\rho _\mathrm {TRS}|$; negative values indicate TRS outperforms PPL}{table.caption.9}{}}
+\@LN{200}{2}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.2}Spatial Damage Fingerprints}{3}{subsection.4.2}\protected@file@percent }
+\newlabel{sec:spatial}{{4.2}{3}{Spatial Damage Fingerprints}{subsection.4.2}{}}
+\@LN{201}{2}
+\@LN{202}{2}
+\@LN{203}{2}
+\@LN{204}{2}
+\@writefile{toc}{\contentsline {paragraph}{WANDA concentrates damage in early layers.}{3}{section*.13}\protected@file@percent }
+\@LN{205}{2}
+\@LN{206}{2}
+\@LN{207}{2}
+\@LN{208}{2}
+\@LN{209}{2}
+\@LN{210}{2}
+\@LN{211}{2}
+\@LN{212}{2}
+\@LN{213}{2}
+\@LN{214}{2}
+\@writefile{toc}{\contentsline {paragraph}{SparseGPT concentrates damage in mid layers.}{3}{section*.14}\protected@file@percent }
+\@LN{215}{2}
+\@LN{216}{2}
+\@LN{217}{2}
+\@LN{218}{2}
+\@LN{219}{2}
+\@LN{220}{2}
+\@LN{221}{2}
+\@writefile{toc}{\contentsline {paragraph}{Structured methods target late-mid layers.}{3}{section*.15}\protected@file@percent }
+\@LN{222}{2}
+\@LN{223}{2}
+\@LN{224}{2}
+\@LN{225}{2}
+\@LN{226}{2}
+\@writefile{toc}{\contentsline {paragraph}{WANDA vs.\ SparseGPT at matched PPL.}{3}{section*.17}\protected@file@percent }
+\@LN{227}{2}
+\@LN{228}{2}
+\@LN{229}{2}
+\@LN{230}{2}
+\@writefile{lof}{\contentsline {figure}{\numberline {2}{\ignorespaces TRS$_\mathrm  {min}$ vs.\ HellaSwag accuracy across all 49 pruning configurations (excluding random) per model. Points are coloured by pruning method. Strong monotonic relationships ($\rho = -0.877$ to $-0.942$) hold across all four architectures.}}{4}{figure.caption.10}\protected@file@percent }
+\newlabel{fig:downstream_corr}{{2}{4}{TRS$_\mathrm {min}$ vs.\ HellaSwag accuracy across all 49 pruning configurations (excluding random) per model. Points are coloured by pruning method. Strong monotonic relationships ($\rho = -0.877$ to $-0.942$) hold across all four architectures}{figure.caption.10}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {3}{\ignorespaces Per-layer $\Delta \mathrm  {TRS}$ profiles at 50\% sparsity for all five pruning methods. WANDA (blue) peaks in early layers (L3--L10); SparseGPT (orange) peaks in mid layers (L10--L17); FLAP (green) and NIRVANA (purple) peak in late-mid layers (L14--L22). These spatial fingerprints are consistent across all four architectures.}}{4}{figure.caption.12}\protected@file@percent }
+\newlabel{fig:trs_by_layer}{{3}{4}{Per-layer $\Delta \mathrm {TRS}$ profiles at 50\% sparsity for all five pruning methods. WANDA (blue) peaks in early layers (L3--L10); SparseGPT (orange) peaks in mid layers (L10--L17); FLAP (green) and NIRVANA (purple) peak in late-mid layers (L14--L22). These spatial fingerprints are consistent across all four architectures}{figure.caption.12}{}}
+\@LN@col{1}
+\@writefile{lot}{\contentsline {table}{\numberline {2}{\ignorespaces Layer index (and relative depth) of peak $\Delta \mathrm  {TRS}$ at 50\% sparsity. $\dagger $~Qwen WANDA anomaly discussed in Appendix~\ref {app:qwen}.}}{4}{table.caption.16}\protected@file@percent }
+\newlabel{tab:worst_layer}{{2}{4}{Layer index (and relative depth) of peak $\Delta \mathrm {TRS}$ at 50\% sparsity. $\dagger $~Qwen WANDA anomaly discussed in Appendix~\ref {app:qwen}}{table.caption.16}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {3}{\ignorespaces WANDA vs.\ SparseGPT at 50\% sparsity. On LLaMA and Mistral, WANDA achieves lower PPL but higher $\Delta $TRS (worse residual stream preservation) than SparseGPT. The pattern reverses on Qwen.}}{4}{table.caption.19}\protected@file@percent }
+\newlabel{tab:wanda_sgpt}{{3}{4}{WANDA vs.\ SparseGPT at 50\% sparsity. On LLaMA and Mistral, WANDA achieves lower PPL but higher $\Delta $TRS (worse residual stream preservation) than SparseGPT. The pattern reverses on Qwen}{table.caption.19}{}}
+\@LN{231}{3}
+\@LN{232}{3}
+\@LN{233}{3}
+\@LN{234}{3}
+\@LN{235}{3}
+\@LN{236}{3}
+\@LN{237}{3}
+\@LN{238}{3}
+\@LN@col{2}
+\@LN{239}{3}
+\@LN{240}{3}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.3}LogitLens Suffices: No Probe Training Required}{4}{subsection.4.3}\protected@file@percent }
+\newlabel{sec:ll_vs_tl}{{4.3}{4}{LogitLens Suffices: No Probe Training Required}{subsection.4.3}{}}
+\@LN{241}{3}
+\@LN{242}{3}
+\@LN{243}{3}
+\@LN{244}{3}
+\@LN{245}{3}
+\@LN{246}{3}
+\@LN{247}{3}
+\@LN{248}{3}
+\@LN{249}{3}
+\@LN{250}{3}
+\@LN{251}{3}
+\@LN{252}{3}
+\@LN{253}{3}
+\@LN{254}{3}
+\@LN{255}{3}
+\@LN{256}{3}
+\@LN{257}{3}
+\@LN{258}{3}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.4}LPRS: Architecture-Dependent Layer Sensitivity Prediction}{4}{subsection.4.4}\protected@file@percent }
+\newlabel{sec:lprs}{{4.4}{4}{LPRS: Architecture-Dependent Layer Sensitivity Prediction}{subsection.4.4}{}}
+\@LN{259}{3}
+\@LN{260}{3}
+\@LN{261}{3}
+\@LN{262}{3}
+\@LN{263}{3}
+\@LN{264}{3}
+\@LN{265}{3}
+\@LN{266}{3}
+\@writefile{lof}{\contentsline {figure}{\numberline {4}{\ignorespaces Layer-wise $\Delta \mathrm  {TRS}$ for WANDA vs.\ SparseGPT at 50\% sparsity, annotated with PPL and HellaSwag accuracy. On LLaMA and Mistral, WANDA achieves lower PPL but higher (worse) $\Delta \mathrm  {TRS}$, peaking earlier in the network. The pattern reverses on Qwen, indicating architecture-dependence.}}{5}{figure.caption.18}\protected@file@percent }
+\newlabel{fig:wanda_vs_sparsegpt}{{4}{5}{Layer-wise $\Delta \mathrm {TRS}$ for WANDA vs.\ SparseGPT at 50\% sparsity, annotated with PPL and HellaSwag accuracy. On LLaMA and Mistral, WANDA achieves lower PPL but higher (worse) $\Delta \mathrm {TRS}$, peaking earlier in the network. The pattern reverses on Qwen, indicating architecture-dependence}{figure.caption.18}{}}
+\@LN@col{1}
+\@writefile{lof}{\contentsline {figure}{\numberline {5}{\ignorespaces LogitLens TRS$_\mathrm  {min}$ vs.\ TunedLens TRS$_\mathrm  {min}$ across all 42 pruning configurations per model. Near-perfect Spearman agreement ($\rho \geq 0.95$) confirms that zero-parameter LogitLens faithfully ranks pruning damage without trained probes.}}{5}{figure.caption.20}\protected@file@percent }
+\newlabel{fig:ll_vs_tl}{{5}{5}{LogitLens TRS$_\mathrm {min}$ vs.\ TunedLens TRS$_\mathrm {min}$ across all 42 pruning configurations per model. Near-perfect Spearman agreement ($\rho \geq 0.95$) confirms that zero-parameter LogitLens faithfully ranks pruning damage without trained probes}{figure.caption.20}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {4}{\ignorespaces Spearman correlation between LPRS (computed on the unpruned model) and single-layer-drop perplexity. LPRS is a significant predictor only on Qwen-2.5-7B.}}{5}{table.caption.21}\protected@file@percent }
+\newlabel{tab:lprs}{{4}{5}{Spearman correlation between LPRS (computed on the unpruned model) and single-layer-drop perplexity. LPRS is a significant predictor only on Qwen-2.5-7B}{table.caption.21}{}}
+\@LN{267}{4}
+\@LN{268}{4}
+\@LN{269}{4}
+\@LN{270}{4}
+\@LN{271}{4}
+\@LN{272}{4}
+\@LN{273}{4}
+\@LN{274}{4}
+\@LN{275}{4}
+\@LN{276}{4}
+\@LN{277}{4}
+\@LN{278}{4}
+\@LN{279}{4}
+\@writefile{toc}{\contentsline {section}{\numberline {5}Discussion}{5}{section.5}\protected@file@percent }
+\newlabel{sec:discussion}{{5}{5}{Discussion}{section.5}{}}
+\@writefile{toc}{\contentsline {paragraph}{TRS as a spatial diagnostic.}{5}{section*.23}\protected@file@percent }
+\@LN{280}{4}
+\@LN{281}{4}
+\@LN{282}{4}
+\@LN{283}{4}
+\@LN{284}{4}
+\@LN{285}{4}
+\@LN{286}{4}
+\@LN@col{2}
+\@writefile{lof}{\contentsline {figure}{\numberline {6}{\ignorespaces LPRS score (unpruned model) vs.\ layer-drop perplexity increase. Qwen-2.5-7B shows a significant positive correlation ($^{**}p = 0.003$) while the other three models show no significant relationship. We attribute this to Qwen's graded layer sensitivity profile (Section~\ref {sec:lprs}).}}{5}{figure.caption.22}\protected@file@percent }
+\newlabel{fig:lprs_validation}{{6}{5}{LPRS score (unpruned model) vs.\ layer-drop perplexity increase. Qwen-2.5-7B shows a significant positive correlation ($^{**}p = 0.003$) while the other three models show no significant relationship. We attribute this to Qwen's graded layer sensitivity profile (Section~\ref {sec:lprs})}{figure.caption.22}{}}
+\@LN{287}{4}
+\@LN{288}{4}
+\@LN{289}{4}
+\@LN{290}{4}
+\@LN{291}{4}
+\@LN{292}{4}
+\@writefile{toc}{\contentsline {paragraph}{The WANDA/SparseGPT dissociation.}{5}{section*.24}\protected@file@percent }
+\@LN{293}{4}
+\@LN{294}{4}
+\@LN{295}{4}
+\@LN{296}{4}
+\@LN{297}{4}
+\@LN{298}{4}
+\@LN{299}{4}
+\@LN{300}{4}
+\@LN{301}{4}
+\@LN{302}{4}
+\@writefile{toc}{\contentsline {paragraph}{Pruning as regularisation.}{5}{section*.25}\protected@file@percent }
+\@LN{303}{4}
+\@LN{304}{4}
+\@LN{305}{4}
+\@LN{306}{4}
+\@LN{307}{4}
+\@LN{308}{4}
+\@LN{309}{4}
+\@writefile{toc}{\contentsline {paragraph}{Limitations.}{5}{section*.26}\protected@file@percent }
+\@LN{310}{4}
+\@LN{311}{4}
+\@LN{312}{4}
+\@LN{313}{4}
+\@LN{314}{4}
+\@LN{315}{4}
+\@LN{316}{4}
+\@LN{317}{4}
+\citation{sun2023wanda,frantar2023sparsegpt,ma2023llmpruner,an2024fluctuation}
+\citation{michel2019sixteen,voita2019analyzing}
+\citation{conmy2023automated}
+\citation{wang2022interpretability}
+\citation{nostalgebraist2020logitlens}
+\citation{belrose2023tunedlens}
+\citation{geva2022transformer,hernandez2023linearity}
+\bibdata{references}
+\bibcite{an2024fluctuation}{{1}{2024}{{An et~al.}}{{An, Zhao, Yu, Tang, and Wang}}}
+\bibcite{belrose2023tunedlens}{{2}{2023}{{Belrose et~al.}}{{Belrose, Furman, Smith, Halawi, Oikarinen, McKinney-Bock, Bhatt, Marks, and Steinhardt}}}
+\bibcite{conmy2023automated}{{3}{2023}{{Conmy et~al.}}{{Conmy, Mavor-Parker, Lynch, Heimersheim, and Garriga-Alonso}}}
+\bibcite{frantar2023sparsegpt}{{4}{2023}{{Frantar and Alistarh}}{{}}}
+\bibcite{eval-harness}{{5}{2021}{{Gao et~al.}}{{}}}
+\bibcite{geva2022transformer}{{6}{2022}{{Geva et~al.}}{{Geva, Caciularu, Wang, and Goldberg}}}
+\bibcite{han2015learning}{{7}{2015}{{Han et~al.}}{{Han, Pool, Tran, and Dally}}}
+\bibcite{hernandez2023linearity}{{8}{2023}{{Hernandez et~al.}}{{Hernandez, Sharma, Haklay, Meng, Wattenberg, Andreas, Belinkov, and Bau}}}
+\bibcite{jaiswal2023emergence}{{9}{2023}{{Jaiswal et~al.}}{{}}}
+\bibcite{ma2023llmpruner}{{10}{2023}{{Ma et~al.}}{{Ma, Fang, and Wang}}}
+\bibcite{michel2019sixteen}{{11}{2019}{{Michel et~al.}}{{Michel, Levy, and Neubig}}}
+\bibcite{nostalgebraist2020logitlens}{{12}{2020}{{nostalgebraist}}{{}}}
+\bibcite{sun2023wanda}{{13}{2023}{{Sun et~al.}}{{Sun, Liu, Bair, and Kolter}}}
+\bibcite{voita2019analyzing}{{14}{2019}{{Voita et~al.}}{{Voita, Talbot, Moiseev, Sennrich, and Titov}}}
+\@LN@col{1}
+\@LN{318}{5}
+\@LN{319}{5}
+\@writefile{toc}{\contentsline {section}{\numberline {6}Related Work}{6}{section.6}\protected@file@percent }
+\newlabel{sec:related}{{6}{6}{Related Work}{section.6}{}}
+\@writefile{toc}{\contentsline {paragraph}{LLM pruning evaluation.}{6}{section*.27}\protected@file@percent }
+\@LN{320}{5}
+\@LN{321}{5}
+\@LN{322}{5}
+\@LN{323}{5}
+\@LN{324}{5}
+\@LN{325}{5}
+\@LN{326}{5}
+\@LN{327}{5}
+\@writefile{toc}{\contentsline {paragraph}{Mechanistic interpretability of pruning.}{6}{section*.28}\protected@file@percent }
+\@LN{328}{5}
+\@LN{329}{5}
+\@LN{330}{5}
+\@LN{331}{5}
+\@LN{332}{5}
+\@LN{333}{5}
+\@LN{334}{5}
+\@writefile{toc}{\contentsline {paragraph}{Lens-based analysis.}{6}{section*.29}\protected@file@percent }
+\@LN{335}{5}
+\@LN{336}{5}
+\@LN{337}{5}
+\@LN{338}{5}
+\@LN{339}{5}
+\@LN{340}{5}
+\@LN{341}{5}
+\@LN{342}{5}
+\@writefile{toc}{\contentsline {section}{\numberline {7}Conclusion}{6}{section.7}\protected@file@percent }
+\newlabel{sec:conclusion}{{7}{6}{Conclusion}{section.7}{}}
+\@LN{343}{5}
+\@LN{344}{5}
+\@LN{345}{5}
+\@LN{346}{5}
+\@LN{347}{5}
+\@LN{348}{5}
+\@LN{349}{5}
+\@LN{350}{5}
+\@LN{351}{5}
+\@LN{352}{5}
+\@LN{353}{5}
+\@LN{354}{5}
+\@LN{355}{5}
+\@LN{356}{5}
+\@LN{357}{5}
+\@LN{358}{5}
+\@LN{359}{5}
+\@LN{360}{5}
+\@LN{361}{5}
+\@LN{362}{5}
+\@LN{363}{5}
+\@LN@col{2}
+\@LN{364}{5}
+\@LN{365}{5}
+\@LN{366}{5}
+\@LN{367}{5}
+\@LN{368}{5}
+\@LN{369}{5}
+\@LN{370}{5}
+\@LN{371}{5}
+\@LN{372}{5}
+\@LN{373}{5}
+\@LN{374}{5}
+\@LN{375}{5}
+\@LN{376}{5}
+\@LN{377}{5}
+\@LN{378}{5}
+\@LN{379}{5}
+\@LN{380}{5}
+\@LN{381}{5}
+\@LN{382}{5}
+\@LN{383}{5}
+\@LN{384}{5}
+\@LN{385}{5}
+\@LN{386}{5}
+\@LN{387}{5}
+\@LN{388}{5}
+\@LN{389}{5}
+\@LN{390}{5}
+\@LN{391}{5}
+\@LN{392}{5}
+\@LN{393}{5}
+\@LN{394}{5}
+\@LN{395}{5}
+\@LN{396}{5}
+\@LN{397}{5}
+\@LN{398}{5}
+\@LN{399}{5}
+\@LN{400}{5}
+\@LN{401}{5}
+\@LN{402}{5}
+\@LN{403}{5}
+\@LN{404}{5}
+\@LN{405}{5}
+\@LN{406}{5}
+\@LN{407}{5}
+\@LN{408}{5}
+\@LN{409}{5}
+\@LN{410}{5}
+\@LN{411}{5}
+\@LN{412}{5}
+\@LN{413}{5}
+\@LN{414}{5}
+\@LN{415}{5}
+\@LN{416}{5}
+\@LN{417}{5}
+\@LN{418}{5}
+\bibcite{wang2022interpretability}{{15}{2023}{{Wang et~al.}}{{Wang, Variengien, Conmy, Shlegeris, and Steinhardt}}}
+\@LN@col{1}
+\@LN{419}{6}
+\@LN{420}{6}
+\@LN{421}{6}
+\@LN{422}{6}
+\@LN{423}{6}
+\@LN{424}{6}
+\@LN{425}{6}
+\@LN{426}{6}
+\@LN{427}{6}
+\@LN{428}{6}
+\@LN{429}{6}
+\@LN{430}{6}
+\@LN{431}{6}
+\@writefile{toc}{\contentsline {section}{\numberline {A}Qwen WANDA Worst-Layer Anomaly}{7}{appendix.A}\protected@file@percent }
+\newlabel{app:qwen}{{A}{7}{Qwen WANDA Worst-Layer Anomaly}{appendix.A}{}}
+\@LN{432}{6}
+\@LN{433}{6}
+\@LN{434}{6}
+\@LN{435}{6}
+\@LN{436}{6}
+\@LN{437}{6}
+\@LN{438}{6}
+\@LN{439}{6}
+\@LN{440}{6}
+\@LN{441}{6}
+\@LN{442}{6}
+\@LN{443}{6}
+\@LN{444}{6}
+\@writefile{toc}{\contentsline {section}{\numberline {B}LPCP Curves Under Pruning}{7}{appendix.B}\protected@file@percent }
+\newlabel{app:lpcp}{{B}{7}{LPCP Curves Under Pruning}{appendix.B}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {7}{\ignorespaces LPCP curves (KL divergence from final layer prediction) for the unpruned baseline and all five pruning methods at 50\% sparsity. Methods that damage early layers (WANDA) distort the LPCP curve from the start; those damaging mid layers (SparseGPT) show later divergence.}}{7}{figure.caption.32}\protected@file@percent }
+\newlabel{fig:lpcp_comparison}{{7}{7}{LPCP curves (KL divergence from final layer prediction) for the unpruned baseline and all five pruning methods at 50\% sparsity. Methods that damage early layers (WANDA) distort the LPCP curve from the start; those damaging mid layers (SparseGPT) show later divergence}{figure.caption.32}{}}
+\@LN{445}{6}
+\@writefile{toc}{\contentsline {section}{\numberline {C}Delta Heatmaps}{7}{appendix.C}\protected@file@percent }
+\newlabel{app:heatmaps}{{C}{7}{Delta Heatmaps}{appendix.C}{}}
+\@LN{446}{6}
+\@writefile{toc}{\contentsline {section}{\numberline {D}TunedLens Training Details}{7}{appendix.D}\protected@file@percent }
+\newlabel{app:tunedlens}{{D}{7}{TunedLens Training Details}{appendix.D}{}}
+\@LN{447}{6}
+\@LN{448}{6}
+\@LN{449}{6}
+\@LN{450}{6}
+\@LN{451}{6}
+\@LN{452}{6}
+\@LN{453}{6}
+\@LN{454}{6}
+\@LN{455}{6}
+\@LN{456}{6}
+\@LN{457}{6}
+\@LN@col{2}
+\@writefile{lof}{\contentsline {figure}{\numberline {8}{\ignorespaces $\Delta $TRS heatmap for LLaMA-3.1-8B across all pruning methods and sparsity levels. Colour intensity indicates damage magnitude; layer index is on the x-axis. The spatial fingerprint of each method is visible as a characteristic column pattern.}}{7}{figure.caption.33}\protected@file@percent }
+\newlabel{fig:delta_heatmaps}{{8}{7}{$\Delta $TRS heatmap for LLaMA-3.1-8B across all pruning methods and sparsity levels. Colour intensity indicates damage magnitude; layer index is on the x-axis. The spatial fingerprint of each method is visible as a characteristic column pattern}{figure.caption.33}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {9}{\ignorespaces TunedLens TRS curves for LLaMA-3.1-8B showing per-layer TRS for the unpruned baseline and representative pruned configurations. The final layer (L31) always reaches TRS $\approx $ 73 (the model's best-case prediction rank); pruning increases this minimum.}}{7}{figure.caption.34}\protected@file@percent }
+\newlabel{fig:tl_trs}{{9}{7}{TunedLens TRS curves for LLaMA-3.1-8B showing per-layer TRS for the unpruned baseline and representative pruned configurations. The final layer (L31) always reaches TRS $\approx $ 73 (the model's best-case prediction rank); pruning increases this minimum}{figure.caption.34}{}}
+\@LN{458}{6}
+\@writefile{toc}{\contentsline {section}{\numberline {E}Full Per-Layer $\Delta $TRS Tables}{7}{appendix.E}\protected@file@percent }
+\newlabel{app:full_tables}{{E}{7}{Full Per-Layer $\Delta $TRS Tables}{appendix.E}{}}
+\@LN{459}{6}
+\@LN{460}{6}
+\@LN{461}{6}
+\@LN{462}{6}
+\gdef \@abspage@last{7}

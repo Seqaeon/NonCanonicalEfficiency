@@ -50,8 +50,8 @@ class CompressedLlamaDecoderLayer(LlamaDecoderLayer):
 
         hidden_states = self.input_layernorm(hidden_states)
 
-        # Self Attention
-        hidden_states, self_attn_weights, present_key_value = self.self_attn(
+        # Self Attention (handle both old and new transformers return formats)
+        attn_out = self.self_attn(
             hidden_states=hidden_states,
             attention_mask=attention_mask,
             position_ids=position_ids,
@@ -60,6 +60,14 @@ class CompressedLlamaDecoderLayer(LlamaDecoderLayer):
             use_cache=use_cache,
             **kwargs,
         )
+        if isinstance(attn_out, tuple):
+            hidden_states = attn_out[0]
+            self_attn_weights = attn_out[1] if len(attn_out) > 1 else None
+            present_key_value = attn_out[2] if len(attn_out) > 2 else None
+        else:
+            hidden_states = attn_out
+            self_attn_weights = None
+            present_key_value = None
         if self.attn_shortcut_Q is not None:
             rotated_residual = matmul(residual, self.attn_shortcut_Q)
             hidden_states = rotated_residual + hidden_states
@@ -84,6 +92,10 @@ class CompressedLlamaDecoderLayer(LlamaDecoderLayer):
 
         if use_cache:
             outputs += (present_key_value,)
+
+        # Newer transformers expects a plain tensor from decoder layers
+        if len(outputs) == 1:
+            return hidden_states
 
         return outputs
 
@@ -224,7 +236,9 @@ class LlamaModelAdapter(ModelAdapter):
         local_files_only: bool = False,
         token: str | bool | None = None,
     ) -> ModelAdapter | None:
-        if not (model_name.startswith("meta-llama/Llama-2") or model_name.startswith("meta-llama/Meta-Llama-3")):
+        if not (model_name.startswith("meta-llama/Llama-2")
+                or model_name.startswith("meta-llama/Meta-Llama-3")
+                or model_name.startswith("meta-llama/Llama-3")):  # Llama-3.1-* uses Llama-3 prefix
             return None
 
         model = LlamaForCausalLM.from_pretrained(
@@ -244,7 +258,9 @@ class LlamaModelAdapter(ModelAdapter):
         local_files_only: bool = False,
         token: str | bool | None = None,
     ) -> ModelAdapter | None:
-        if not (model_name.startswith("meta-llama/Llama-2") or model_name.startswith("meta-llama/Meta-Llama-3")):
+        if not (model_name.startswith("meta-llama/Llama-2")
+                or model_name.startswith("meta-llama/Meta-Llama-3")
+                or model_name.startswith("meta-llama/Llama-3")):  # Llama-3.1-* uses Llama-3 prefix
             return None
 
         class UninitializedLlamaForCausalLM(LlamaForCausalLM):
