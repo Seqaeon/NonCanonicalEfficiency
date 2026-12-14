@@ -1,0 +1,1155 @@
+\pdfoutput=1
+\documentclass[10pt]{article}
+\usepackage{tmlr}
+% If accepted, instead use: \usepackage[accepted]{tmlr}
+% For non-anonymous preprints, instead use: \usepackage[preprint]{tmlr}
+
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!55!black,citecolor=blue!55!black,urlcolor=blue!55!black]{hyperref}
+\usepackage{url}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+
+\title{Not All Nats Are Equal: Loss-Based Compression Misses the Layers That Carry Downstream Ability}
+
+\author{\name Anonymous Authors \email anonymous@example.com \\
+      \addr Anonymous Institution}
+
+\def\month{MM}
+\def\year{YYYY}
+\def\openreview{\url{https://openreview.net/forum?id=XXXX}}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Layerwise compression allocates sparsity or bit width across blocks using signals tied to language-modelling loss. We test this practice by restoring single blocks or depth bands of a compressed model to dense weights. Across 184 configurations, intermediate-state lenses, block influence and activation-outlier scores fail to predict single-block repair beyond depth, while a first-order sensitivity estimate predicts it accurately. First-order allocation and evolutionary C4 KL search reach the lowest perplexity yet trail allocations keeping one band denser in zero-shot accuracy, by up to 3.6 pp for KL search. Signals that track language-modelling loss under-protect the depth band that converts recovered loss into accuracy fastest. Pooled over Llama, Mistral and Yi, the middle band converts 2.0--2.5 times faster than the early and late bands, and the band's location differs across families. Across sixteen models from nine families, all nine models with a dense block-influence ratio of at least 1.5 carried the middle band, including two tested after the threshold was set. First-order allocation that protects the predicted band, using no task data, beats OWL by 1.7 pp after LoRA (6/6 paired runs) under structured FFN pruning at 1.26--1.38$\times$ faster batch-1 H100 decoding. The protection itself adds 0.5 pp at 70\% WANDA.
+\end{abstract}
+
+\section{Introduction}
+
+When we optimise per-layer sparsity directly for language-modelling loss, the compressed model reaches the lowest perplexity and still loses zero-shot accuracy to allocations that leave one depth band denser. Evolutionary search over C4 KL divergence trails band protection by 1.2--3.6 percentage points (Figure~\ref{fig:teaser}a), and first-order sensitivity trails OWL by 0.6 points on average, mostly on Llama-3.1-8B. One-shot pruners remove half or more of a model's weights while preserving fluent text \citep{sun2024wanda,frantar2023sparsegpt}, and layerwise allocators improve over uniform sparsity using intermediate-state lenses \citep{nostalgebraist2020logitlens,belrose2023tunedlens}, block influence \citep{men2025shortgpt,gromov2025unreasonable}, activation outliers, weight spectra, perturbation absorption \citep{yin2024owl,lu2024alphapruning,jing2026absorption} or evolutionary KL search \citep{sieberling2025evopress}. All of these methods assume that preserving language-modelling loss preserves downstream ability. Prior evaluations show that perplexity hides knowledge and safety degradation \citep{jaiswal2024llmkick,hoang2023knowledge,xu2024beyond}, yet they do not pinpoint where in depth this split arises or why layerwise allocation inherits it.
+
+We test that assumption by weight-space intervention, analogous to activation patching \citep{meng2022rome,zhang2024patching}. Starting from a compressed model, we restore one block at a time to dense weights to measure single-block repair value, then restore whole depth bands jointly to measure band recovery, block interactions and loss conversion into task accuracy.
+
+\begin{figure}[t]
+\begin{center}
+\includegraphics[width=0.98\textwidth]{fig_teaser.pdf}
+\end{center}
+\caption{Overview of the mechanism and cross-family pattern. (a) At 40\% structured FFN pruning (one-shot, no LoRA), evolutionary C4-KL search (EvoPress) and first-order rank reach the lowest WikiText-2 perplexity while losing seven-task accuracy to band protection ($\mathrm{BI}_{\text{med}}$+FO). (b) Pooled across three pruning settings, the middle depth band of Llama, Mistral and Yi converts recovered task loss into accuracy about twice as fast as single blocks, early blocks or late blocks (2.0--2.5$\times$ pooled over the three models). (c) Across sixteen models from nine families, the winning band shifts across middle (11), late (3) and early (2). A dense $\mathrm{BI}_{\text{med}}$ ratio of at least 1.5 marked the middle band in 9 of 9 models, including two tested after the threshold was set ($^\ast$).}
+\label{fig:teaser}
+\end{figure}
+
+Across 184 compression configurations spanning unstructured, 2:4 and 3-bit GPTQ compression plus 100 randomised profiles, intermediate-state lenses, block influence and OWL's outlier ratio fail to predict single-block repair beyond depth, even after refitting a tuned lens to each pruned model. A first-order sensitivity estimate \citep{molchanov2019importance} tracks loss repair closely and cuts perplexity by 10\% relative to OWL, yet trails OWL by 0.6 pp in zero-shot accuracy (95\% CI $[-1.3, 0.0]$ pp). Direct evolutionary search minimising C4 KL divergence (EvoPress) reproduces this deficit by achieving the lowest one-shot perplexity while trailing band-protected widths by 1.2--3.6 pp downstream (one seed, two models). Bidirectional band swaps and joint restoration trace the gap to one depth band converting recovered loss into accuracy about twice as fast as other layers (Figure~\ref{fig:teaser}b).
+
+Mapping this band across sixteen models from nine families shows substantial heterogeneity: the middle band wins in eleven models, the late band in three and the early band in two (Figure~\ref{fig:teaser}c). Among the non-middle calls, the late band of Qwen2.5 is the one confirmed across pruning settings and paired tests. Dense C4 block-influence ratios ($\mathrm{BI}_{\text{med}}$) of at least 1.5 act as a selective rule for the middle band: all nine models above the threshold are middle-band, including the two models tested after we set it, whereas lower ratios require direct measurement. As a test of the mechanism, under 40\% structured FFN pruning with 1.26--1.38$\times$ faster batch-1 H100 decoding, first-order allocation with band protection beats OWL-width (6 of 6 paired runs after LoRA) and EvoPress at matched channel counts. At 70\% WANDA it improves accuracy over OWL in five families, and the protection itself adds 0.5 pp over the same first-order allocation without it. Results at 60\% WANDA and under mixed-precision GPTQ reveal concrete failure modes.
+\begin{itemize}
+\item We benchmark compression diagnostics against an interventional ground truth across 184 configurations, showing that lens, block-influence and outlier scores fail to predict single-block repair beyond depth, whereas a first-order estimate succeeds (Section~\ref{sec:diag}).
+\item We show that loss-optimal allocation, including evolutionary C4-KL search, reaches the lowest perplexity while losing zero-shot accuracy, and trace the cause via band swaps and joint restoration to one band converting loss about twice as fast (Section~\ref{sec:lossgap}).
+\item We map this band across sixteen models from nine families, establish a selective dense-model rule (9/9 middle at $\mathrm{BI}_{\text{med}} \ge 1.5$, two models tested after the threshold was set) alongside a task-format split, and show that first-order allocation with calibration-only band protection improves accuracy over OWL and EvoPress at 1.26--1.38$\times$ faster batch-1 H100 decoding while documenting crossover limits (Sections~\ref{sec:bandpred} and~\ref{sec:protect}).
+\end{itemize}
+
+\section{Related work}
+\label{sec:related}
+
+Prior research falls into three conceptual families whose mechanisms encounter distinct failure modes when deciding which layers carry downstream ability.
+
+First, layerwise sparsity and width allocators replace uniform pruning with structural proxies or loss objectives. Proxy allocators score layers by activation outliers in OWL \citep{yin2024owl}, heavy-tailed weight spectra in AlphaPruning \citep{lu2024alphapruning}, inter-layer redundancy in ALS, MRP and DLP \citep{li2024als,gao2025mrp,chen2025dlp}, or perturbation absorption \citep{jing2026absorption}. Search and structured pruners minimise calibration loss or local reconstruction error directly, including BESA, DSA, ECoFLaP and EvoPress \citep{xu2024besa,li2024dsa,sung2024ecoflap,sieberling2025evopress}, alongside structured width pruners such as FLAP, SlimGPT, OSSCAR, GISP, NIRVANA, T\'{y}r-the-Pruner and DarwinLM \citep{an2024flap,ling2024slimgpt,meng2024osscar,wang2026gisp,ai2025nirvana,li2025tyr,tang2026darwinlm}. Whereas \citet{jamshidi2026pals} find that raw gradient norms underperform random allocation, our first-order inner product includes the weight change and predicts single-block loss repair accurately. Closest among allocators, \citet{jing2026absorption} adjust OWL for perturbation absorption, whereas we measure band interactions directly by joint restoration and link them to accuracy. Likewise, \citet{sieberling2025evopress} search widths to minimise KL divergence, and we show that this loss-optimal objective reaches the lowest perplexity while losing accuracy to band protection.
+
+Second, interpretability and whole-layer pruning studies localise computation across depth using probing \citep{tenney2019bert,liu2019linguistic}, intermediate-state lenses \citep{nostalgebraist2020logitlens,belrose2023tunedlens}, activation patching \citep{meng2022rome,meng2023memit,zhang2024patching} and sequential-stage ablations \citep{lad2024stages}. Probes and lenses show where features are decodable, whereas weight-space restoration shows where ability is causally carried, and Section~\ref{sec:diag} shows that lens-based decodability and restoration disagree once depth is controlled, extending \citet{hase2023localization}'s gap between localisation and editing to compression repair. \citet{skean2025layer} find stronger embeddings at intermediate layers, whereas our interventions show that the task-carrying band shifts across families (late in Qwen2.5 and OLMo-1, early in Gemma-7B and Falcon3). Whole-layer pruners drop blocks by block influence \citep{men2025shortgpt} or angular distance \citep{gromov2025unreasonable}, whereas we show that block influence fails to rank individual blocks for repair while its median ratio certifies middle-band models above 1.5.
+
+Third, compression evaluations beyond perplexity show that perplexity conceals factual forgetting, rank displacement and safety harms \citep{jaiswal2024llmkick,hoang2023knowledge,xu2024beyond}. Relative to LLM-KICK \citep{jaiswal2024llmkick}, our interventions locate where in depth the split arises and show that allocation objectives inherit it, including direct KL search. Table~\ref{tab:primitives} compares the mechanisms and calibration costs of the primary allocators tested here (Appendix~\ref{app:baselines} covers twelve methods).
+
+\begin{table}[t]
+\caption{Structural comparison of primary layerwise allocators evaluated in this study. Extra calibration cost counts passes beyond uniform pruning. Simpler proxies such as uniform pruning and OWL require zero backward passes, whereas EvoPress runs thousands of forward evaluations yet still weights calibration loss uniformly across depth.}
+\label{tab:primitives}
+\begin{center}
+\small
+\renewcommand{\arraystretch}{0.94}
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lllllcc}
+\toprule
+Method & Layerwise signal & Objective & Extra calibration cost & Recon. & Band aware \\
+\midrule
+Uniform & None & Constant ratio & Zero & None & No \\
+OWL \citep{yin2024owl} & Activation outlier ratio & Linear map, C4 spread & 1 dense forward pass & None & No \\
+OWL+abs \citep{jing2026absorption} & Outlier + absorption ratio & Additive shift, C4 $\beta$ & $5L$ probe forwards & None & No \\
+AlphaPruning \citep{lu2024alphapruning} & Weight spectral $\alpha$ & Power-law map, C4 $\tau$ & Spectral SVD per layer & None & No \\
+FLAP \citep{an2024flap} & Channel fluctuation var. & Global channel threshold & 1 dense forward pass & Mean bias & No \\
+EvoPress \citep{sieberling2025evopress} & Output KL divergence & $(1{+}\lambda)$ evolutionary search & $\sim 5{,}600$ forward evals & Optional & No \\
+$\mathrm{BI}_{\text{med}}$+FO (ours) & Dense $\mathrm{BI}_{\text{med}}$ + FO rank & C4 spread + fixed band $\delta$ & 1 forward + 1 backward & Compatible & Yes \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+\section{Interventional framework and experimental setup}
+\label{sec:setup}
+
+We separate the conceptual restoration and prediction formulation (Section~\ref{sec:method_formulation}) from the concrete models, compression pipelines and statistical protocol (Section~\ref{sec:eng_setup}).
+
+\subsection{Weight-space restoration, conversion rate and band prediction}
+\label{sec:method_formulation}
+
+Let a transformer have $L$ decoder blocks indexed by $l \in \{0, \dots, L-1\}$, dense weights $W_{\text{dense}}$ and compressed weights $W_{\text{pruned}}$ forming model $P$. For any single block $l$ or subset $B \subseteq \{0, \dots, L-1\}$, let $P_{+B}$ copy the dense weights of all blocks in $B$ back into $P$. Single-block repair benefit on language-modelling negative log-likelihood is $R_l = \mathrm{NLL}(P) - \mathrm{NLL}(P_{+l})$ (nats per token), approximated in one forward and backward pass on $P$ \citep{molchanov2019importance} by
+\begin{equation}
+\widehat{R}_l = -\sum_{W \in l} \big\langle \nabla_W \mathrm{NLL}(P),\, W_{\text{dense}} - W_{\text{pruned}} \big\rangle .
+\label{eq:fo}
+\end{equation}
+We compare $\widehat{R}_l$ against four logit-lens metrics (correct-token rank, log-rank, lens NLL and lens KL from the dense model), a trained tuned lens \citep{belrose2023tunedlens}, hidden-state MSE, dense block influence and OWL's outlier ratio.
+
+For joint restoration, we partition normalised depth $u_l = l / (L - 1)$ into three fixed bands defined once in the core study and held fixed across all sixteen models: early $E$ ($u_l \in [0, 0.20]$), middle $M$ ($u_l \in (0.20, 0.60]$) and late $L_{\text{band}}$ ($u_l \in (0.60, 1.00]$), written $+E$, $+M$ and $+L$ when restored jointly. For each band $B$, we measure recovered task loss $\Delta \mathrm{NLL}_B = \mathrm{NLL}_{\text{task}}(P) - \mathrm{NLL}_{\text{task}}(P_{+B})$ (nats/token), recovered accuracy $\Delta \mathrm{Acc}_B = \mathrm{Acc}(P_{+B}) - \mathrm{Acc}(P)$ (percentage points, pp), conversion rate $c_B = \Delta \mathrm{Acc}_B / \Delta \mathrm{NLL}_B$ (pp/nat) and middle super-additivity $\Delta \mathrm{Acc}_M - \sum_{l \in M} \Delta \mathrm{Acc}_l$ (pp).
+
+To predict mid-depth concentration before pruning, we compute dense block influence $\mathrm{BI}_l = 1 - \cos(h_{l-1}, h_l)$ \citep{men2025shortgpt} on 16 C4 windows of 512 tokens and form the median ratio $\mathrm{BI}_{\text{med}} = \mathrm{median}_{l \in M}(\mathrm{BI}_l) / \mathrm{median}_{l \in L_{\text{band}}}(\mathrm{BI}_l)$. For our calibration-only causal test ($\mathrm{BI}_{\text{med}}$+FO), we retain the standard OWL/FLAP pipeline with only two changes: we rank-map $\widehat{R}_l$ to layer sparsities with spread $\lambda$ chosen strictly on held-out C4 loss, and lower the predicted band's sparsity by a fixed $\delta$ funded uniformly from redundant non-front donor layers outside blocks~0--1.
+
+\subsection{Models, compression regimes and statistical protocol}
+\label{sec:eng_setup}
+
+Our core study evaluates Llama-3.1-8B, Mistral-7B-v0.3, Qwen2.5-7B-Instruct and Yi-1.5-6B-Chat, plus base Qwen2.5-7B as an instruction-tuning control. Section~\ref{sec:bandpred} expands to sixteen models across nine families ($L \in \{24..42\}$, 1.7B to 12.2B parameters) by adding five architectures (OLMo-2-1124-7B, Qwen3-8B, Gemma-2-9B, Phi-3.5-mini-instruct, Falcon3-7B-Base), three models screened for $\mathrm{BI}_{\text{med}} < 1.0$ (OLMo-1-7B, Gemma-7B, Gemma-2-2B) and three prospective models whose predictions were recorded before measurement (Llama-3.2-3B, Mistral-NeMo-12B and boundary model SmolLM2-1.7B). Core pruning, allocation and structured runs use bf16 on H100 GPUs. In Section~\ref{sec:bandpred}, the five core pilots use bf16 on Colab L4, the five expanded families use bf16 on A100, Gemma-7B and Gemma-2-2B use bf16 on Modal H100, and OLMo-1-7B plus the three prospective tests use fp16 on Kaggle T4 GPUs. On two 40\% structured runs, T4 fp16 matched H100 bf16 Mean-7 within 0.7 pp (Appendix~\ref{app:structured}).
+
+Models are compressed with WANDA \citep{sun2024wanda} and SparseGPT \citep{frantar2023sparsegpt} (50--70\% unstructured and 2:4 sparsity), 3-bit and mixed 3/4-bit asymmetric GPTQ \citep{frantar2023gptq}, and 25--40\% structured SwiGLU FFN pruning aligned to 128-channel multiples, all calibrated sequentially on 128 C4 windows of 2,048 tokens. Our WANDA, SparseGPT, OWL, AlphaPruning and OWL+abs implementations match published LLaMA-7B and LLaMA-2-7B perplexities (Appendix~\ref{app:validation}). Single-block repair $R_l$ uses 128 WikiText-2 validation (selection) and test (evaluation) sequences of 512 tokens, where block rankings agree across splits and seeds (median Spearman 0.98). Because $R_l$ varies strongly with depth, Section~\ref{sec:diag} reports partial Spearman correlations after regressing both ranks on a cubic in normalised depth, plus 100 randomised profiles (30--70\% per-layer sparsity, 50\% mean).
+
+Downstream ability is measured by zero-shot Mean-7 accuracy (random guessing about 35.7\%) across BoolQ, RTE, HellaSwag, WinoGrande, ARC-Easy, ARC-Challenge and OpenBookQA, with differences in pp. All allocation choices use C4 or WikiText validation data alone. The 512 held-out continuation multiple-choice questions (MCQA) in Sections~\ref{sec:lossgap} and~\ref{sec:bandpred} come equally from four tasks outside the evaluation set (CommonsenseQA, SciQ, QASC and RACE, where random guessing scores about 21\%). We also score BoolQ via threshold-free ROC-AUC and oracle-threshold accuracy over Yes/No log-probability margins, zero-shot RTE and zero-shot MMLU (1,425 stratified items, plus full 14,042 items in structured runs). Main comparisons pair methods across three C4 calibration seeds using two-sided paired $t$-tests, sign tests and 95\% confidence intervals. Single-run accuracy carries binomial SE (about 2.2 pp on 512 items), and calibration-seed SDs reach 0.4--2.4 pp on Mean-7 and 3.3 pp on MMLU at 40\% structured pruning (Appendix~\ref{app:repro}).\footnote{Anonymised code for reproducing our experiments and figures is available at \url{https://anonymous.4open.science/r/not-all-nats-are-equal-anon-131E/}.}
+
+\section{Do compression diagnostics locate repairable damage?}
+\label{sec:diag}
+
+We first ask whether standard compression diagnostics order blocks by interventional repair benefit $R_l$ once depth is controlled. Across 184 configurations spanning four regimes (72 uniform WANDA/SparseGPT, 100 randomised profiles, 8 at 2:4 sparsity and 4 at 3-bit GPTQ), Table~\ref{tab:diag} averages depth-controlled Spearman correlations with $R_l$. The first-order estimate $\widehat{R}_l$ ranks blocks accurately in every regime (0.75--0.92), whereas every logit-lens metric stays near zero or negative ($-0.30$ to $+0.13$). Block influence flips sign across regimes ($-0.36$ to $+0.34$), and OWL's outlier ratio is negative in all four groups ($-0.26$ to $-0.10$). Restoring the four blocks ranked highest by a logit-lens score recovers less pruning loss than restoring four random blocks.
+
+\begin{table}[t]
+\caption{Depth-controlled Spearman correlation with single-block restoration benefit $R_l$, averaged over configurations (counts in parentheses). Random denotes 100 randomised sparsity profiles (30--70\% per layer, 50\% mean) separating damage from depth.}
+\label{tab:diag}
+\begin{center}
+\small
+\renewcommand{\arraystretch}{0.92}
+\setlength{\tabcolsep}{8pt}
+\begin{tabular}{lcccc}
+\toprule
+Diagnostic signal & Uniform (72) & Random (100) & 2:4 Sparsity (8) & 3-bit GPTQ (4) \\
+\midrule
+First-order estimate ($\widehat{R}_l$) & \textbf{0.78} & \textbf{0.92} & \textbf{0.75} & \textbf{0.86} \\
+$\Delta$ lens rank & $-0.08$ & $-0.01$ & $-0.14$ & $-0.09$ \\
+$\Delta$ log-rank & $-0.11$ & $-0.04$ & $-0.21$ & $-0.10$ \\
+$\Delta$ lens NLL & $-0.10$ & $-0.04$ & $-0.23$ & $-0.11$ \\
+Lens KL divergence & $-0.10$ & $0.13$ & $0.01$ & $-0.30$ \\
+Hidden-state MSE & $-0.28$ & $0.04$ & $-0.35$ & $-0.15$ \\
+Block influence ($\mathrm{BI}_l$) & $0.09$ & $-0.36$ & $0.04$ & $0.34$ \\
+OWL outlier ratio & $-0.18$ & $-0.12$ & $-0.26$ & $-0.10$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\begin{figure}[t]
+\begin{center}
+\includegraphics[width=0.86\textwidth]{fig_depth.pdf}
+\end{center}
+\caption{Measured restoration benefit $R_l$ and three diagnostics against normalised depth at 70\% uniform WANDA sparsity (min-max scaled within each panel, shaded 20--60\% middle band). Lens diagnostics peak in middle or late layers where restoring a single block repairs little loss.}
+\label{fig:depth}
+\end{figure}
+
+Figure~\ref{fig:depth} shows why state-based diagnostics mislead. Restoration benefit peaks in the earliest blocks of most models and $\widehat{R}_l$ tracks those peaks, while lens rank and lens NLL peak in middle or late layers where restoring one block repairs little output loss. On the 100 randomised profiles, a depth-only baseline captures 36\% of the best single-block gain, compared to 85\% for $\widehat{R}_l$.
+
+We next test whether a learned translator rescues intermediate-state lenses, or whether massive attention-sink activations \citep{sun2024massive} explain early-block repair. Trained on Llama-3.1-8B and Qwen2.5-7B, a tuned lens cuts KL divergence to model outputs by more than half relative to the logit lens. Yet whether frozen or refitted to each pruned model, its depth-controlled correlations with $R_l$ stay between $-0.32$ and $+0.17$, against $+0.86$ for $\widehat{R}_l$ on the same configurations. Pruning also shrinks massive attention-sink activations, yet restoring only the weight rows writing to sink coordinates recovers negligible loss. Intermediate-state decodability therefore tracks where predictions become readable, whereas $\widehat{R}_l$ tracks where weight errors shift final loss.
+
+\section{Why loss-optimal allocation loses accuracy in one depth band}
+\label{sec:lossgap}
+
+We next ask whether allocating sparsity by $\widehat{R}_l$ improves zero-shot accuracy across twelve core settings (four models across WANDA 60\%, WANDA 70\% and SparseGPT 70\%). Each signal maps to layer sparsities via OWL's linear rule with spread chosen on held-out C4 loss, and AlphaPruning chooses $\tau$ by the same criterion.
+
+\begin{table}[t]
+\caption{Layerwise sparsity allocation at matched global sparsity, averaged over twelve core settings (seed 0). Perplexity reports the geometric-mean percentage change relative to uniform sparsity (ref.), and zero-shot reports Mean-7 accuracy (\%) across seven tasks (seed SD mostly 0.1--0.5 pp).}
+\label{tab:alloc}
+\begin{center}
+\small
+\renewcommand{\arraystretch}{0.92}
+\setlength{\tabcolsep}{10pt}
+\begin{tabular}{lccc}
+\toprule
+Allocation signal & WikiText-2 PPL & C4 PPL & Zero-shot Mean-7 (\%) \\
+\midrule
+Uniform & ref. & ref. & 48.9 \\
+OWL \citep{yin2024owl} & $-19.1\%$ & $-20.4\%$ & \textbf{50.8} \\
+AlphaPruning \citep{lu2024alphapruning} & $+5.5\%$ & $+7.1\%$ & 48.3 \\
+Block influence ($\mathrm{BI}_l$) & $-17.4\%$ & $-15.5\%$ & 49.7 \\
+Depth prior & $-15.5\%$ & $-16.3\%$ & 49.7 \\
+Random profile & $+0.1\%$ & $-0.7\%$ & 49.3 \\
+Lens rank & $+13.2\%$ & $+9.3\%$ & 48.8 \\
+Lens NLL & $+19.8\%$ & $+15.1\%$ & 47.8 \\
+First-order ($\widehat{R}_l$) & $\mathbf{-27.6\%}$ & $\mathbf{-27.9\%}$ & 50.1 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+Table~\ref{tab:alloc} reveals a clear split between perplexity and zero-shot accuracy. Across three calibration seeds, first-order allocation achieves the lowest perplexity of all nine methods, beating OWL in 11 of 12 settings and cutting WikiText-2 perplexity by 10\% over OWL, while lens-guided allocations trail uniform sparsity. Yet first-order allocation trails OWL on Mean-7 accuracy by $-0.6$ pp (95\% CI $[-1.3, 0.0]$ pp), concentrated on Llama-3.1-8B ($-2.2$ pp) while staying within 0.4 pp on the other three models. Section~\ref{sec:structured} and Figure~\ref{fig:teaser}a show that direct evolutionary search over C4 KL divergence (EvoPress) reproduces this deficit by achieving the lowest one-shot perplexity while trailing band protection by 1.2--3.6 pp, consistent with the loss objective itself driving the accuracy drop, since EvoPress involves no first-order approximation.
+
+\subsection{Localising the accuracy gap by bidirectional band swap}
+\label{sec:bandswap}
+
+Inspecting allocation curves (Appendix Figure~\ref{fig:profiles}) shows that both OWL and first-order protect early blocks and prune late blocks harder, diverging mainly at mid-depth. Averaged over twelve settings, first-order prunes the 40--60\% band 3.6 pp harder than OWL ($+8.0$ pp harder on Llama at 70\% WANDA), and that extra middle sparsity correlates with the zero-shot gap (Spearman $-0.73$) while remaining unrelated to perplexity ($-0.12$).
+
+\begin{figure}[t]
+\begin{center}
+\includegraphics[width=0.88\textwidth]{fig_bandswap.pdf}
+\end{center}
+\caption{Bidirectional band swap at matched global sparsity (zero-shot Mean-7 relative to OWL, seed 0). Squares transplant OWL's 20--60\% sparsities into first-order allocation, recovering OWL's accuracy on Llama and Mistral at lower perplexity. Diamonds perform the reverse swap, dropping OWL to the first-order level.}
+\label{fig:swap}
+\end{figure}
+
+Exchanging only the 20--60\% band sparsities between OWL and first-order at fixed global sparsity moves accuracy in both directions (Figure~\ref{fig:swap}). On Llama-3.1-8B, giving first-order OWL's middle band recovers OWL's accuracy in all three settings while maintaining lower WikiText-2 perplexity (48.9 vs.\ 63.2 at 70\% WANDA), whereas giving OWL first-order's middle band drops OWL to the first-order level. Mistral-7B-v0.3 repeats this bidirectional shift at smaller magnitude, while Yi-1.5-6B stays within 0.8 pp. Combining first-order outside 20--60\% with OWL inside averages $+0.10$ pp over OWL across all twelve settings with lower perplexity in 12 of 12 runs (Appendix Table~\ref{tab:hybrid}).
+
+\subsection{Joint restoration isolates the conversion-rate advantage}
+\label{sec:joint_main}
+
+Per-layer allocators assume that restoring a group of blocks yields the sum of their single-block benefits. Restoring whole bands jointly ($+E$, $+M$, $+L$, plus halves and random pairs inside $M$) from uniformly pruned models on C4 and 512 held-out MCQA questions tests this assumption directly (Table~\ref{tab:joint_summary}, full 15 settings in Appendix~\ref{app:joint}).
+
+Early-layer loss damage is redundant: restoring $+E$ jointly recovers only 55--74\% of its single-block C4 loss sum across all twelve core settings, whereas $+L$ is nearly additive (median 94\%). Per-layer loss scores therefore over-count early blocks. Moreover, bands differ sharply in how recovered loss translates into accuracy. In Llama, Mistral and Yi, restoring $+M$ recovers 9.1--14.8 pp on average against 1.8--5.7 pp in other bands, converting recovered task loss into accuracy 1.6--4.1 times faster than the early and late bands of the same model (17.0--19.5 pp/nat pooled per model against 4.1--12.2 pp/nat, Figure~\ref{fig:teaser}b). Pooled over the three models, the middle band converts 17.7 pp/nat, against 8.8 pp/nat for the early band and 7.2 pp/nat for the late band. On both instruction-tuned and base Qwen2.5-7B, the late band leads instead (8.4--9.5 pp vs.\ 2.5--4.0 pp for $+M$).
+
+\begin{table}[t]
+\caption{Joint band restoration averaged over three pruning settings per model (WANDA 60\%, WANDA 70\% and SparseGPT 70\%, 512 held-out MCQA questions). Entries show mean recovered task loss (nats/token) / accuracy (pp), pooled conversion rate $c_B$ (pp/nat) across settings, and middle-band super-additivity (Mid exc., pp). Full 15-setting data appear in Appendix Table~\ref{tab:joint}.}
+\label{tab:joint_summary}
+\begin{center}
+\small
+\renewcommand{\arraystretch}{0.92}
+\setlength{\tabcolsep}{4.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+Model & Early $+E$ (nat/pp) & Middle $+M$ (nat/pp) & Late $+L$ (nat/pp) & Pooled $c_B$ ($E/M/L$, pp/nat) & Mid exc. (pp) \\
+\midrule
+Llama-3.1-8B & 0.53 / 4.0 & 0.86 / \textbf{14.8} & 0.45 / 2.3 & 7.6 / \textbf{17.2} / 5.3 & $+7.7$ \\
+Mistral-7B-v0.3 & 0.52 / 4.4 & 0.61 / \textbf{10.4} & 0.45 / 1.8 & 8.4 / \textbf{17.0} / 4.1 & $+1.8$ \\
+Yi-1.5-6B-Chat & 0.51 / 5.3 & 0.47 / \textbf{9.1} & 0.47 / 5.7 & 10.4 / \textbf{19.5} / 12.2 & $-0.1$ \\
+Qwen2.5-7B-Inst. & 0.22 / 1.7 & 0.11 / 2.5 & 0.09 / \textbf{8.4} & 7.8 / 22.8 / \textbf{96.3}$^{\dagger}$ & $-0.3$ \\
+Qwen2.5-7B (base) & 0.22 / 2.6 & 0.30 / 4.0 & 0.59 / \textbf{9.5} & 11.7 / 13.4 / \textbf{16.2} & $-3.2$ \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\vspace{-4pt}
+{\footnotesize $^{\dagger}$Qwen2.5-7B-Instruct late pooled loss recovery averages 0.09 nats/token (0.01 nats at WANDA 60\%), inflating the raw ratio while confirming high accuracy gain per unit loss.}
+\end{table}
+
+A matched-loss comparison argues against a metric-threshold artifact \citep{schaeffer2023mirage}: on Mistral-7B at 70\% WANDA, $+E$ recovers 0.90 nats/token and 5.3 pp, whereas $+M$ recovers 1.02 nats/token and 14.1 pp. Relative to full dense restoration, $+M$ converts loss at a similar rate (median $1.1\times$), against $0.6\times$ for $+E$ and $0.4\times$ for $+L$. Block synergy adds $+7.7$ pp on Llama across all three settings, against $+0.5$ pp across the other nine core settings (95\% CI $[-2.8, +3.5]$ pp). Because a loss score weights every nat equally, it undervalues the fastest-converting band. OWL's outlier score does not predict per-layer task benefit either (depth-controlled correlation $-0.20$ vs.\ $+0.42$ for $\widehat{R}_l$), so OWL's gain on Llama and Mistral acts through the denser middle profile it induces. Swapping seven alternative objectives into $\widehat{R}_l$ closes at most half of the Llama gap, whereas rank mapping (36--69\%) and band protection (74--129\%) close far more (Appendix Table~\ref{tab:obj_variants}).
+
+\section{Where is the task-carrying band, and can it be predicted?}
+\label{sec:bandpred}
+
+We next ask how band location varies across sixteen models from nine families ($L \in \{24..42\}$) at 70\% WANDA sparsity, and whether dense C4 $\mathrm{BI}_{\text{med}}$ certifies that location before pruning. Beyond the five core models, we added five architectures covering post-norm, deeper stacks, softcapping and smaller scale (OLMo-2-1124-7B, Qwen3-8B, Gemma-2-9B, Phi-3.5-mini-instruct, Falcon3-7B-Base), screened three models with $\mathrm{BI}_{\text{med}} < 1.0$ (OLMo-1-7B, Gemma-7B, Gemma-2-2B), and ran a prospective test recording predictions before measurement on Llama-3.2-3B, Mistral-NeMo-12B (both predicted middle via $\mathrm{BI}_{\text{med}} \ge 1.5$) and boundary model SmolLM2-1.7B ($\mathrm{BI}_{\text{med}} = 1.01$).
+
+\begin{table}[t]
+\caption{Band localisation across sixteen models from nine families at 70\% WANDA sparsity (fixed 0--20\% / 20--60\% / 60--100\% bands), sorted by dense C4 block-influence ratio $\mathrm{BI}_{\text{med}}$ (middle over late). $+E/+M/+L$ are continuation MCQA gains (pp) over uniform 70\% pruning. $p$ is an exact McNemar test of the winning band against the runner-up on the 512 paired questions (n/a where per-question results were not stored). BoolQ shows the winning band and ROC-AUC (60\% WANDA for the core five, 70\% for the rest, with Gemma-7B and SmolLM2-1.7B near chance).}
+\label{tab:crossfamily}
+\begin{center}
+\small
+\renewcommand{\arraystretch}{0.90}
+\setlength{\tabcolsep}{3.6pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccccc}
+\toprule
+Model & $L$ & $\mathrm{BI}_{\text{med}}$ & $\mathrm{MLP}_{\text{rel}}$ & Base (\%) & $+E$ / $+M$ / $+L$ (pp) & $p$ & BoolQ (AUC) & Study role \\
+\midrule
+Mistral-NeMo-12B & 40 & 3.07 & 1.06 & 38.5 & $+2.0$ / \textbf{+16.2} / $+1.2$ & n/a & \textbf{M} (0.825) & Predicted mid ($\ge 1.5$) \\
+Llama-3.1-8B & 32 & 2.54 & 1.15 & 33.0 & $+4.7$ / \textbf{+20.5} / $+3.7$ & $<10^{-6}$ & \textbf{M} (0.889) & Core \\
+Llama-3.2-3B & 28 & 2.36 & 1.16 & 36.7 & $+0.8$ / \textbf{+10.7} / $+3.3$ & n/a & \textbf{M} (0.706) & Predicted mid ($\ge 1.5$) \\
+Mistral-7B-v0.3 & 32 & 2.17 & 1.04 & 37.5 & $+4.7$ / \textbf{+14.6} / $+3.1$ & $<10^{-6}$ & \textbf{M} (0.902) & Core \\
+Phi-3.5-mini-inst. & 32 & 1.83 & 0.88 & 35.2 & $+7.2$ / \textbf{+15.8} / $+1.4$ & $2{\times}10^{-6}$ & \textbf{M} (0.813) & Expanded family \\
+Yi-1.5-6B-Chat & 32 & 1.76 & 1.20 & 31.6 & $+4.5$ / \textbf{+12.3} / $+7.0$ & 0.004 & \textbf{M} (0.898) & Core \\
+Qwen3-8B & 36 & 1.68 & 0.84 & 43.2 & $+3.5$ / \textbf{+12.7} / $+9.2$ & 0.06 & \textbf{M} (0.902) & Expanded family \\
+Gemma-2-9B & 42 & 1.61 & 1.83 & 38.9 & $+2.1$ / \textbf{+15.2} / $+9.2$ & $4{\times}10^{-4}$ & \textbf{M} (0.860) & Expanded family \\
+OLMo-2-1124-7B & 32 & 1.54 & 0.31 & 45.3 & $+6.2$ / \textbf{+13.3} / $+5.9$ & $2{\times}10^{-6}$ & \textbf{M} (0.829) & Expanded family \\
+\midrule
+SmolLM2-1.7B & 24 & 1.01 & 0.76 & 27.3 & $+4.5$ / \textbf{+6.8} / $+4.7$ & n/a & n/a (0.503) & Boundary ($\approx 1.0$) \\
+Qwen2.5-7B-Inst. & 28 & 0.97 & 0.62 & 45.7 & $+2.7$ / $+5.5$ / \textbf{+11.9} & 0.001 & \textbf{M} (0.928) & Core \\
+Gemma-2-2B & 26 & 0.96 & 2.70 & 37.3 & $+3.3$ / \textbf{+10.7} / $+4.1$ & n/a & \textbf{M} (0.658) & Screened ($< 1.0$) \\
+OLMo-1-7B & 32 & 0.92 & 0.79 & 36.9 & $+4.1$ / $+3.7$ / \textbf{+7.8} & n/a & \textbf{M} (0.647) & Screened ($< 1.0$) \\
+Qwen2.5-7B (base) & 28 & 0.89 & 0.61 & 41.2 & $+5.1$ / $+10.0$ / \textbf{+10.4} & 0.91 & \textbf{L} (0.902) & Core (base control) \\
+Gemma-7B & 28 & 0.74 & 0.56 & 22.9 & \textbf{+14.1} / $+5.1$ / $+5.5$ & n/a & n/a (0.513) & Screened ($< 1.0$) \\
+Falcon3-7B-Base & 28 & 0.72 & 0.68 & 38.3 & \textbf{+9.2} / $+7.0$ / $+3.9$ & 0.16 & \textbf{M} (0.757) & Expanded family \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+Band location varies substantially across families (Table~\ref{tab:crossfamily}, Figure~\ref{fig:teaser}c): the middle band wins in eleven models, the late band in three (Qwen2.5 and OLMo-1) and the early band in two (Falcon3-7B and Gemma-7B). Depth shifts the band even within one lineage, moving from late in 28-layer Qwen2.5 to middle in 36-layer Qwen3-8B (Appendix Figure~\ref{fig:crossfamily}c). Paired McNemar tests confirm most middle calls, whereas three non-middle calls are weak. Base Qwen2.5 ties at 70\% WANDA ($p = 0.91$), although its late band leads at 60\% WANDA and SparseGPT 70\%. Falcon3-7B's early lead is not significant ($p = 0.16$), and Gemma-7B starts near chance (22.9\% against about 21\%). Assuming universal middle protection loses 4.4 pp on average across the five non-middle models (range 0.4--9.0 pp), an upper estimate because picking the best of three noisy bands inflates the winner.
+
+Accordingly, $\mathrm{BI}_{\text{med}}$ works best as a selective rule. Every model with $\mathrm{BI}_{\text{med}} \ge 1.5$ (smallest observed 1.54) peaks in the middle band (9/9 models). Before measuring the five added architectures, our pipeline recorded predictions from the original statistic (mean block-influence ratio above 1.0), which was correct for OLMo-2, Qwen3 and Gemma-2-9B and wrong for Phi-3.5-mini and Falcon3-7B. Phi-3.5-mini's final-layer spike ($\mathrm{BI}_{31} = 0.62$ vs.\ $0.02$ in prior layers) pulls $\mathrm{BI}_{\text{mean}}$ to 0.67, which motivated the median. We fixed the 1.5 threshold once seven models above it had been measured. The two models tested afterwards, Llama-3.2-3B (2.36) and Mistral-NeMo-12B (3.07), both peak in the middle band, by 7.4 and 14.2 pp over the runner-up. Because seven of the nine models informed the threshold, we treat 9/9 as descriptive and the two later models as the confirmatory test. $\mathrm{MLP}_{\text{rel}}$ misclassifies OLMo-2, Qwen3 and Phi-3.5-mini below 1.0. Below 1.5, the seven models span middle (SmolLM2-1.7B near chance at 27.3\%, Gemma-2-2B at 0.96), late (Qwen2.5 and OLMo-1, where OLMo-1 ties under equal thirds) and early (Falcon3-7B, Gemma-7B), so low ratios call for direct measurement. As a binary rule at 1.0, $\mathrm{BI}_{\text{med}}$ scores 13/16 (originally specified $\mathrm{BI}_{\text{mean}}$ 12/16) against 11/16 for always-middle. Computing $\mathrm{BI}_{\text{med}}$ takes under 20 seconds on an H100 (one dense forward pass over 16 C4 windows), compared to 9--15 minutes on an A100/H100 (0.6--3.8 hours on a T4) for direct joint restoration.
+
+\begin{figure}[t]
+\begin{center}
+\includegraphics[width=0.88\textwidth]{fig_boolq_tasks.pdf}
+\end{center}
+\caption{BoolQ calibration and task-format split at 60\% WANDA sparsity. (a) BoolQ ROC-AUC gains over uniform pruning across five models: middle restoration leads on Llama, Mistral, Yi and Qwen2.5-7B-Instruct, while base Qwen2.5 nearly ties middle and late. (b) Middle minus late gain across four formats: MMLU and RTE peak mid-depth on both Qwen2.5 variants while continuation MCQA stays late, and instruction tuning shifts BoolQ into the middle band.}
+\label{fig:boolq_tasks}
+\end{figure}
+
+Internal inspections uncover both an option-dispersion mechanism and a task-format dissociation. Across the ten initial models (Appendix Table~\ref{tab:app_b2}), restoring the winning band expands option-score dispersion ($\sigma_{\text{opt}}$), whereas early restoration often shrinks dispersion (on Phi-3.5-mini, $+E$ drops $\sigma_{\text{opt}}$ from 6.01 to 4.69 while $+M$ lifts it to 6.80). Task format also splits band location (Figure~\ref{fig:boolq_tasks}, Appendix Table~\ref{tab:app_b3}): at 70\% WANDA, raw BoolQ accuracy collapses to majority-class rates (61.5--62.7\%) on Gemma-2-9B and Falcon3-7B while middle restoration lifts Gemma-2 ROC-AUC from 0.536 to 0.860. On Qwen2.5-7B at 60\% WANDA, MMLU and RTE already peak mid-depth on the base model ($+12.0$ vs.\ $+5.3$ pp MMLU, $+6.1$ vs.\ $+4.7$ pp RTE) while continuation stays late, and instruction tuning shifts BoolQ ROC-AUC into the middle band (0.928, matching dense 86.0\% accuracy while late adds zero AUC). Finally, dense tuned-lens truncation (Appendix~\ref{app:pathb}) shows that middle computation is necessary in both Llama-3.1-8B and Qwen2.5-7B-Instruct: Llama's full MMLU rises 38.2 pp across layers 16--19 to within 0.83 pp of dense while Mean-7 still drops 12.25 pp, whereas Qwen's MMLU rises only across layers 20--24.
+
+\section{Protecting the predicted band at real speedups}
+\label{sec:protect}
+
+If the localised band causally carries downstream ability, protecting it without task data should raise accuracy at matched width and hardware throughput. We test $\mathrm{BI}_{\text{med}}$+FO (Section~\ref{sec:method_formulation}) first under 40\% structured FFN pruning with H100 speedups and EvoPress KL search, then examine transfer and crossover limits under WANDA and mixed-precision GPTQ (component ablations appear in Appendices~\ref{app:objectives}--\ref{app:bandaware}).
+
+\subsection{Structured FFN pruning, H100 speedups and global KL search}
+\label{sec:structured}
+
+We ask whether band protection survives matched recovery training in a non-collapsed regime (62.2--63.5\% Mean-7 vs.\ 35.7\% chance) at real speedups. We prune 40\% of SwiGLU FFN channels on opposite-band models Llama-3.1-8B (middle) and Qwen2.5-7B-Instruct (late), rounding kept widths to 128-channel multiples at exact matched totals. Slicing dense matrices on an H100 80GB GPU cuts weight VRAM by 28.1\% (Llama) and 30.0\% (Qwen), speeds up $B = 8, T = 2048$ prefill by $1.271\times$ and $1.316\times$, and speeds up $B = 1$ CUDA-graph decode (\texttt{StaticCache}, \texttt{torch.compile}) by $1.256\times$ (136.5 to 171.5 tok/s) and $1.376\times$ (136.7 to 188.1 tok/s), with heterogeneous widths matching or beating uniform widths across batch sizes (Appendix Table~\ref{tab:app_struct_lat}).
+
+\begin{table}[t]
+\caption{40\% structured FFN pruning without task data, holding FLAP fluctuation channel ranking (Eq.~5 of \citealp{an2024flap}), FLAP \texttt{down\_proj} mean bias (Eq.~4), 128-aligned channels and 450-step merged Alpaca LoRA ($r = 16$, $\sim$7.37M tokens) identical across arms (bf16, H100). Results show mean $\pm$ SD across three paired seeds for OWL-width vs.\ $\mathrm{BI}_{\text{med}}$+FO, and seed~0 for FFN-only FLAP and FO-rank. Across six paired runs, $\mathrm{BI}_{\text{med}}$+FO leads OWL-width by $+1.98 \pm 0.38$ pp (SE) before LoRA and $+1.74 \pm 0.42$ pp (SE) after LoRA (6/6 wins). Per-seed results appear in Appendix Table~\ref{tab:app_struct_seeds}.}
+\label{tab:structured}
+\begin{center}
+\small
+\renewcommand{\arraystretch}{0.92}
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llccccc}
+\toprule
+ & & Pre-LoRA & \multicolumn{4}{c}{Post-LoRA (450-step Alpaca, merged)} \\
+\cmidrule(lr){3-3}\cmidrule(lr){4-7}
+Model (40\% FFN H100 Speedup) & Method (128-Aligned Channels) & Mean-7 (\%) & Mean-7 (\%) & MMLU (\%) & BoolQ AUC & WT PPL \\
+\midrule
+Llama-3.1-8B & FLAP (FFN-only, 1 seed) & 50.76 & 56.82 & 37.19 & 0.775 & 13.32 \\
+(1.256$\times$ $B{=}1$ CG-decode, & FO-rank + FLAP bias (1 seed) & 55.96 & 62.47 & 45.47 & 0.837 & 12.18 \\
+1.271$\times$ $B{=}8$ prefill, $-28.1\%$ mem) & OWL-width + FLAP bias (3 seeds) & 55.38 $\pm$ 0.87 & 62.44 $\pm$ 0.77 & \textbf{46.69 $\pm$ 0.15} & 0.860 & 12.49 \\
+ & $\mathrm{BI}_{\text{med}}$+FO + FLAP bias (3 seeds) & \textbf{56.75 $\pm$ 0.62} & \textbf{63.51 $\pm$ 0.28} & 46.62 $\pm$ 0.89 & \textbf{0.870} & \textbf{12.45} \\
+\midrule
+Qwen2.5-7B-Instruct & FLAP (FFN-only, 1 seed) & 56.52 & 58.64 & \textbf{52.84} & 0.838 & 13.14 \\
+(1.376$\times$ $B{=}1$ CG-decode, & FO-rank + FLAP bias (1 seed) & 59.37 & 61.58 & 45.26 & 0.850 & 11.62 \\
+1.316$\times$ $B{=}8$ prefill, $-30.0\%$ mem) & OWL-width + FLAP bias (3 seeds) & 55.97 $\pm$ 0.35 & 59.80 $\pm$ 0.75 & 50.71 $\pm$ 3.34 & 0.853 & 12.98 \\
+ & $\mathrm{BI}_{\text{med}}$+FO + FLAP bias (3 seeds) & \textbf{58.57 $\pm$ 0.75} & \textbf{62.21 $\pm$ 0.58} & 49.54 $\pm$ 1.04 & \textbf{0.861} & \textbf{12.00} \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+Holding channel ranking, FLAP bias, 128-aligned channels and 450-step Alpaca LoRA identical across arms isolates width allocation alone (Table~\ref{tab:structured}, $\delta = 10$ pp, C4 spread in $\{0.05..0.20\}$). Across all six paired runs, $\mathrm{BI}_{\text{med}}$+FO beats OWL-width before LoRA ($+1.98 \pm 0.38$ pp SE) and retains $+1.74 \pm 0.42$ pp (SE, 6/6 wins) after LoRA ($+1.07 \pm 0.39$ pp Llama, $+2.41 \pm 0.51$ pp Qwen), with higher BoolQ ROC-AUC and lower perplexity on both models. On Qwen MMLU, $\mathrm{BI}_{\text{med}}$+FO matches OWL-width within one SE ($49.54 \pm 1.04\%$ vs.\ $50.71 \pm 3.34\%$), and the single-seed FLAP difference sits near the 3.34 pp seed SD. Against first-order rank without band protection (seed~0), protection adds $+1.24$ pp on Llama and $+0.06$ pp on Qwen before LoRA, and $+0.74$ pp and $+0.45$ pp after LoRA. On Qwen, most of the gain over OWL-width therefore comes from first-order ranking. Without LoRA, $\mathrm{BI}_{\text{med}}$+FO beats uniform pruning by $+2.30$ pp across 25\% and 40\% pruning (Appendix Table~\ref{tab:app_struct_s0}).
+
+To test whether the accuracy gap stems merely from first-order approximation error, we ran a 350-generation $(1{+}16)$-evolutionary search following EvoPress \citep{sieberling2025evopress} minimising multi-stage C4 KL divergence (up to 64K tokens) over 128-aligned FFN widths at 40\% pruning, alongside closed-form ridge reconstruction ($\lambda_{\text{rel}} = 0.1$, extended spread grid $\{0.05..0.30\}$, faithful all-token Wanda-sp baselines). Table~\ref{tab:evopress_ridge} reports this loss-optimal control (one seed). EvoPress mirrors first-order profiles closely ($\rho = +0.839$ Llama, $+0.758$ Qwen) and reaches the lowest one-shot WikiText-2 perplexity without reconstruction (14.44 Llama, 13.82 Qwen), yet trails $\mathrm{BI}_{\text{med}}$+FO by 1.2--3.6 pp Mean-7 across one-shot and sequential evaluation ($-3.56$ / $-3.03$ pp Llama, $-2.18$ / $-1.21$ pp Qwen, Figure~\ref{fig:teaser}a). Under ridge reconstruction, $\mathrm{BI}_{\text{med}}$+FO still beats EvoPress on Llama (56.52\% vs.\ 55.22\%), ties it on Qwen (60.30\% vs.\ 60.35\%), and preserves its lead over OWL-width on both models ($+1.99$ pp Llama, $+1.23$ pp Qwen).
+
+\begin{table}[t]
+\caption{EvoPress C4-KL evolutionary search and ridge-reconstruction control at 40\% structured FFN pruning (single seed, no LoRA, faithful all-token Wanda-sp baselines, 128-aligned channels, full 14,042-item MMLU). EvoPress mirrors first-order profiles ($\rho = +0.839$ Llama, $+0.758$ Qwen) and achieves the lowest one-shot perplexity, yet trails $\mathrm{BI}_{\text{med}}$+FO by 1.2--3.6 pp Mean-7 without reconstruction.}
+\label{tab:evopress_ridge}
+\begin{center}
+\small
+\renewcommand{\arraystretch}{0.92}
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llccccc}
+\toprule
+Model & Allocation (spread) & Recon. & Mean-7 (\%) & MMLU-14k (\%) & WT PPL & C4 PPL \\
+\midrule
+Llama-3.1-8B & Uniform & None / Ridge & 53.49 / 52.09 & 31.26 / 33.29 & 19.77 / 16.72 & n/a \\
+ & OWL-width (0.30) & None / Ridge & 56.85 / 54.53 & 42.05 / 46.12 & 15.17 / 14.41 & n/a \\
+ & EvoPress C4-KL (one-shot) & None & 54.63 & 38.33 & \textbf{14.44} & 14.66 \\
+ & EvoPress C4-KL (sequential) & None / Ridge & 55.16 / 55.22 & 35.37 / 42.32 & 15.62 / 14.44 & 15.01 / 13.78 \\
+ & $\mathrm{BI}_{\text{med}}$+FO (0.25) & None / Ridge & \textbf{58.19} / \textbf{56.52} & \textbf{43.51} / \textbf{46.93} & 14.71 / \textbf{13.72} & n/a \\
+\midrule
+Qwen2.5-7B-Inst. & Uniform & None / Ridge & 59.20 / 59.25 & 37.80 / \textbf{48.30} & 16.63 / 14.29 & n/a \\
+ & OWL-width (0.05) & None / Ridge & 58.81 / 59.07 & 41.77 / 47.54 & 16.66 / 14.21 & n/a \\
+ & EvoPress C4-KL (one-shot) & None & 58.02 & \textbf{44.81} & \textbf{13.82} & 14.26 \\
+ & EvoPress C4-KL (sequential) & None / Ridge & 58.99 / \textbf{60.35} & 35.34 / 42.35 & 14.94 / \textbf{13.19} & 14.91 / \textbf{13.26} \\
+ & $\mathrm{BI}_{\text{med}}$+FO (0.25) & None / Ridge & \textbf{60.26} / 60.30 & 36.38 / 43.83 & 14.53 / 13.83 & n/a \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+\subsection{Transfer and crossover limits: unstructured WANDA and mixed-precision GPTQ}
+\label{sec:zerotask}
+
+To check cross-family transfer in OWL's headline stress test, we apply $\mathrm{BI}_{\text{med}}$+FO ($\delta = 5$ pp) to 70\% unstructured WANDA across five families and three C4 seeds ($n = 15$, Table~\ref{tab:zerotask}), comparing against OWL \citep{yin2024owl}, OWL+abs \citep{jing2026absorption} and FO rank. Across all 15 runs, $\mathrm{BI}_{\text{med}}$+FO beats OWL by $+1.15$ pp (paired 95\% $t$-CI $[+0.65, +1.64]$ pp, $p = 0.0002$, 15/15 wins), OWL+abs by $+0.96$ pp ($[+0.48, +1.44]$ pp, $p = 0.0008$, 14/15 wins) and FO rank by $+0.50$ pp ($p = 0.038$, 10/15 wins, $+2.33$ pp MMLU), while cutting geometric-mean WikiText-2 perplexity by 16.6\% over OWL across the four standard-BOS models (full metrics in Appendix Table~\ref{tab:app_pathc1}). Per model, the gain over OWL is positive in all five families ($+0.45$ to $+1.91$ pp), while the FO-rank comparison isolates band protection itself ($+0.50$ pp).
+
+\begin{table}[t]
+\caption{70\% unstructured WANDA across five families and three C4 calibration seeds ($n = 15$, bf16, OWL's headline stress test). Each cell reports Mean-7 (\%, mean $\pm$ SD) with geometric-mean WikiText-2 PPL in parentheses (right column also shows BoolQ ROC-AUC). The rule recomputes $\mathrm{BI}_{\text{med}}$ on 16 C4 windows per seed (Table~\ref{tab:crossfamily} shows seed~0), predicting the identical band in every run. Full MMLU and C4 PPL appear in Appendix Table~\ref{tab:app_pathc1}.}
+\label{tab:zerotask}
+\begin{center}
+\small
+\renewcommand{\arraystretch}{0.92}
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llccccc}
+\toprule
+Model & $\mathrm{BI}_{\text{med}}$ (pred.) & OWL (M7 / WT) & OWL+abs (M7 / WT) & FO rank (M7 / WT) & $\mathrm{BI}_{\text{med}}$+FO (M7 / WT) & BI+FO AUC \\
+\midrule
+Llama-3.1-8B & 2.73 (2.54--2.85, M) & 43.06 $\pm$ 0.08 (63.1) & 43.40 $\pm$ 0.06 (64.2) & 42.62 $\pm$ 0.29 (60.7) & \textbf{44.17 $\pm$ 0.53} (\textbf{57.5}) & 0.648 \\
+Mistral-7B-v0.3 & 2.20 (M) & 44.17 $\pm$ 0.29 (32.9) & 44.16 $\pm$ 0.24 (33.0) & 44.80 $\pm$ 0.13 (\textbf{25.8}) & \textbf{45.23 $\pm$ 0.20} (27.6) & \textbf{0.725} \\
+Qwen3-8B & 1.68 (M) & 42.64 $\pm$ 0.38 (63.7) & 43.08 $\pm$ 0.63 (61.5) & 44.35 $\pm$ 0.52 (\textbf{49.3}) & \textbf{44.55 $\pm$ 0.68} (52.7) & \textbf{0.748} \\
+Qwen2.5-7B-Inst. & 0.96 (L) & 43.73 $\pm$ 0.35 (50.8) & 43.92 $\pm$ 0.30 (51.2) & \textbf{44.21 $\pm$ 0.18} (39.4) & 44.18 $\pm$ 0.14 (\textbf{38.8}) & 0.589 \\
+Gemma-2-9B$^{\dagger}$ & 1.61 (M) & 40.48 $\pm$ 1.10 (2827) & 40.45 $\pm$ 0.83 (2423) & 41.36 $\pm$ 0.17 (\textbf{1266}) & \textbf{41.69 $\pm$ 0.64} (1321) & \textbf{0.570} \\
+\midrule
+5-model mean ($n{=}15$) & ref. & 42.82 (50.9$^{\ddagger}$) & 43.00 (50.8$^{\ddagger}$) & 43.47 (\textbf{41.8}$^{\ddagger}$) & \textbf{43.96} (42.4$^{\ddagger}$) & \textbf{0.656} \\
+Wins for $\mathrm{BI}_{\text{med}}$+FO & ref. & 15/15 & 14/15 & 10/15 & ref. & ref. \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\vspace{-4pt}
+{\footnotesize $^{\dagger}$Chunking without prepended \texttt{<bos>} inflates Gemma-2-9B perplexities. $^{\ddagger}$Geometric-mean WT PPL over the four standard-BOS models ($n = 12$).}
+\end{table}
+
+Two adjacent regimes expose clear crossover failures where our fixed-$\delta$ rule degrades (full tables in Appendices~\ref{app:pathc1} and~\ref{app:gptq}). First, at 60\% WANDA (Appendix Table~\ref{tab:app_pathc1_w60}), fixed $\delta = 5$ pp lifts MMLU and BoolQ ROC-AUC over OWL on Llama, Mistral and Qwen3, yet averages $-1.63$ pp below OWL on Mean-7 across 15 runs. Leaving only four donor layers (blocks~2--5) on 28-layer Qwen2.5 pushes layer~5 to 84.3\% sparsity and drops seed-0 RTE by $-15.16$ pp, while chunking without \texttt{<bos>} destabilises Gemma-2-9B gradients and pulls FO rank $-5.66$ pp below OWL (with $\mathrm{BI}_{\text{med}}$+FO recovering $+1.25$ pp). Second, under matched-bit 3/4-bit asymmetric GPTQ (3.375--3.393 bits, one seed, Appendix Table~\ref{tab:app_gptq}), $\mathrm{BI}_{\text{med}}$+FO leads Mean-7 on Qwen2.5 (70.09\% vs.\ 69.30\% OWL, WT PPL 8.05) and Mistral (67.61\% with lowest WT PPL 5.76 vs.\ 67.12\% OWL), whereas early top-$K$ leads Llama (65.78\% vs.\ 65.20\%, though $\mathrm{BI}_{\text{med}}$+FO leads MMLU at 59.86\%) and quantising Mistral block~0 to 3-bit costs 18--19 pp on MMLU relative to OWL and early top-$K$. Donor sparsity therefore requires capping on shallow stacks, and block~0 requires anchoring under low-bit quantisation.
+
+\section{Discussion and limitations}
+\label{sec:discussion}
+
+Intermediate-state lenses locate where predictions become linearly decodable, whereas weight-space restoration locates where downstream ability is causally carried, extending \citet{hase2023localization}'s gap between localisation and editing to compression repair. Even accurate first-order saliency and 350-generation C4-KL search weight every nat equally. In one matched-loss comparison on Mistral, the band effect persists at nearly equal loss recovery, which argues against the nonlinearity of accuracy in loss described by \citet{schaeffer2023mirage} as the sole explanation. Dense block influence fails to rank single blocks for perplexity repair (Section~\ref{sec:diag}), where early redundancy dominates, yet its median band ratio certifies a middle task band at 1.5 or above by capturing where angular state change concentrates across depth. 
+
+Our conclusions carry specific scope and experimental caveats. Core allocations cover 6B to 8B models and the cross-family study spans 1.7B to 12.2B models, while 12--14B scale checks (Appendix~\ref{app:objectives}) use one sparsity setting and one seed without joint restoration, leaving band shifts at 30B to 70B scale unmeasured. The instruction-tuning control covers Qwen2.5-7B alone, and rank mapping, task-tuned band-aware allocation, GPTQ, FFN-only FLAP, ridge reconstruction and EvoPress use one calibration seed (with T4 fp16 band-aware SparseGPT compared against bf16 OWL, though our T4 fp16 structured check matched H100 bf16 within 0.7 pp). Measured MMLU seed SD at 40\% structured pruning reaches 3.30--3.34 pp, leaving single-seed MMLU contrasts unconfirmed.
+
+Within the selective predictor, late-band models come from only two lineages (Qwen2.5 and OLMo-1, where OLMo-1 ties under equal thirds), $\mathrm{BI}_{\text{med}}$ was refined after observing Phi-3.5-mini's final-layer spike, and only two models tested the 1.5 threshold after it was set. The effect of band protection itself rests on 15 WANDA runs ($+0.50$ pp) and one structured seed. Below 1.5, Gemma-2-2B (0.96) is middle-band while Falcon3-7B (0.72) and Gemma-7B (0.74) are early-band, so the binary fallback below 1.0 in Section~\ref{sec:zerotask} would protect the wrong band on early-band or low-ratio middle-band models, and SmolLM2-1.7B falls near chance at 70\% WANDA (needing lower sparsity below 2B). In Appendix~\ref{app:bandaware}, selecting $\delta$ on 512 held-out questions led adjacent levels by only 2--6 questions and hit grid edges at 60\% WANDA, while spread selection also hit the ceiling on structured Llama without attention-head pruning. Finally, our evaluations cover English multiple-choice, binary classification and MMLU, leaving open-ended generation, non-English benchmarks, donor-capped 60\% schedules and empirical comparisons with MRP, DLP, T\'{y}r and DarwinLM for future work.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+Compression signals that track language-modelling loss under-protect the depth band that converts recovered loss into downstream accuracy fastest, and the location of that band differs across model families. Across 184 configurations, lenses, block influence and outlier scores fail to predict single-block repair beyond depth, while first-order allocation and EvoPress minimise perplexity yet lose accuracy because one band converts recovered loss about twice as fast as the others. Across sixteen models from nine families, that band is middle in eleven, late in three and early in two, with the late band of Qwen2.5 the most robust exception. Dense block-influence ratios of at least 1.5 marked the middle band in 9 of 9 models, including two tested after the threshold was set, whereas lower ratios call for direct measurement. First-order allocation with the predicted band protected, using no task data, raises Mean-7 by $+1.74 \pm 0.42$ pp (SE, 6/6 runs) over OWL-width after LoRA at 1.26--1.38$\times$ faster batch-1 H100 decoding, beats EvoPress by 1.2--3.6 pp, and improves accuracy across five families at 70\% WANDA (15/15 wins over OWL, 14/15 over \citealp{jing2026absorption}). Band protection itself adds $+0.50$ pp over the same allocation without it.
+
+\subsubsection*{Broader Impact Statement}
+Model compression lowers the memory and energy cost of serving language models, widening access and reducing energy per query. Because our evaluation measures zero-shot accuracy on English multiple-choice and classification tasks only, a compressed model that scores well here may still lose factual reliability, safety behaviour or capability in other languages, and these properties must be re-evaluated before deployment \citep{xu2024beyond}. Licences, datasets and compute appear in Appendix~\ref{app:repro}.
+
+\bibliography{repair_refs}
+\bibliographystyle{tmlr}
+
+\clearpage
+\appendix
+
+\section*{Appendix roadmap}
+Appendix~\ref{app:validation} validates our baseline implementations against published perplexities.
+Appendix~\ref{app:profiles} displays the OWL and first-order allocation profiles.
+Appendix~\ref{app:objectives} reports hybrid swaps, rank mapping and objective variants.
+Appendix~\ref{app:bandaware} details task-tuned band-aware allocation.
+Appendix~\ref{app:tokens} examines token-frequency loss profiles.
+Appendix~\ref{app:joint} provides the full 15-setting joint-restoration table and conversion scatter plot.
+Appendix~\ref{app:cost} reports wall-clock costs per step.
+Appendix~\ref{app:pathb} details the sixteen-model cross-family study, option-score dispersion, screened/prospective models, BoolQ/MMLU/RTE restorations and tuned-lens truncation.
+Appendix~\ref{app:pathc1} gives the full 70\% and 60\% WANDA five-family results and OWL+abs calibration details.
+Appendix~\ref{app:gptq} details mixed-precision 3/4-bit GPTQ block assignments.
+Appendix~\ref{app:structured} details H100 prefill and decode latencies, zero-LoRA structured pilots, per-seed LoRA results and fp16 verification.
+Appendix~\ref{app:baselines} extends Table~\ref{tab:primitives} to twelve layerwise and structured pruners.
+Appendix~\ref{app:repro} documents all models, licences, datasets, software versions, GPU-hours and statistical procedures.
+
+\section{Validation of baseline implementations}
+\label{app:validation}
+
+We pruned LLaMA-7B to 70\% unstructured sparsity and compared WikiText validation perplexity with published values (published / ours): WANDA uniform 85.77 / 85.76, WANDA with OWL 24.57 / 24.68, WANDA with AlphaPruning ($\tau=0.2$) 23.86 / 23.25, SparseGPT uniform 26.30 / 27.36, SparseGPT with OWL 19.49 / 19.14, and SparseGPT with AlphaPruning 18.54 / 19.26. We also verified our implementation of \citet{jing2026absorption}'s absorption-corrected OWL (Algorithm~1, Gaussian probes $\eta=10^{-2}$ averaged over five seeds, magnitude-normalised additive correction) on LLaMA-2-7B at 70\% WANDA sparsity (published Table~1 / ours): uniform 72.90 / 73.96, OWL ($\lambda=0.08$) 30.55 / 30.17, and OWL+abs ($\beta=0.50$) 23.19 / 24.53 (an 18.7\% perplexity drop relative to OWL, matching the published direction and magnitude).
+
+\section{Allocation profiles}
+\label{app:profiles}
+
+Figure~\ref{fig:profiles} shows the per-layer sparsities that OWL and first-order allocation choose for Llama-3.1-8B and Qwen2.5-7B-Instruct at 70\% WANDA sparsity (the bidirectional band-swap intervention appears in main Figure~\ref{fig:swap}).
+
+\begin{figure}[h]
+\begin{center}
+\includegraphics[width=\textwidth]{fig_profiles.pdf}
+\end{center}
+\caption{Per-layer sparsity chosen by OWL and by first-order allocation at 70\% WANDA sparsity. The dotted line is the global target and the shaded region marks the 20--60\% middle depth band.}
+\label{fig:profiles}
+\end{figure}
+
+\section{Corrections, mappings and objective variants}
+\label{app:objectives}
+
+Tables~\ref{tab:hybrid}, \ref{tab:rank} and~\ref{tab:obj_variants} give the per-model results for the fixed middle-band hybrid (including the 12--14B scale check), rank-mapped first-order allocation and the seven objective variants referenced in Section~\ref{sec:lossgap}. Combining first-order allocation outside 20--60\% depth with OWL inside that band (fixed on Llama) averages $+0.10$ pp over OWL across twelve 6B to 8B settings (95\% interval $[-0.4, +0.5]$ pp) with 8\% lower perplexity, while rank mapping alone closes 55--95\% of the 12--13B gaps and 36--69\% of the Llama-3.1 gaps.
+
+\begin{table}[t]
+\caption{Combined allocation (first-order outside 20--60\% depth, OWL inside): zero-shot accuracy difference (pp, three settings and three seeds) and settings with lower WikiText-2 PPL than OWL. Rule fixed on Llama (design). $^{\dagger}$WANDA 70\% only, one seed.}
+\label{tab:hybrid}
+\begin{center}
+\small
+\setlength{\tabcolsep}{8pt}
+\begin{tabular}{lccc}
+\toprule
+Model & vs.\ OWL (pp) & vs.\ first-order (pp) & PPL $<$ OWL \\
+\midrule
+Llama-3.1-8B (design) & $+0.07$ & $+2.21$ & 3/3 \\
+Mistral-7B-v0.3 & $+0.57$ & $+0.76$ & 3/3 \\
+Qwen2.5-7B-Instruct & $-0.57$ & $-0.18$ & 3/3 \\
+Yi-1.5-6B-Chat & $+0.33$ & $+0.00$ & 3/3 \\
+\midrule
+All core (6B to 8B) & $+0.10$ & $+0.70$ & 12/12 \\
+\midrule
+Llama-2 13B$^{\dagger}$ & $-0.67$ & $+3.16$ & 1/1 \\
+Mistral-NeMo 12B$^{\dagger}$ & $-0.66$ & $+2.64$ & 0/1 \\
+Qwen2.5 14B$^{\dagger}$ & $+0.79$ & $-1.75$ & 1/1 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\begin{table}[t]
+\caption{Rank-mapped first-order allocation (seed 0): zero-shot accuracy difference in percentage points (mean over settings), share of the first-order gap to OWL closed, and settings with lower WikiText-2 PPL than OWL. Qwen and Mistral-7B have no uniform gap to close. $^{\dagger}$WANDA 70\% only. $^{\ddagger}$fp16 on T4 GPUs.}
+\label{tab:rank}
+\begin{center}
+\small
+\setlength{\tabcolsep}{8pt}
+\begin{tabular}{lcccc}
+\toprule
+Model & vs.\ OWL (pp) & vs.\ first-order (pp) & Gap closed & PPL $<$ OWL \\
+\midrule
+Llama-3.1-8B & $-1.05$ & $+1.40$ & 36--69\% & 3/3 \\
+Qwen2.5-7B-Instruct & $+0.05$ & $-0.28$ & n/a & 3/3 \\
+Mistral-7B-v0.3$^{\ddagger}$ & $+0.34$ & $+0.85$ & n/a & 3/3 \\
+Mistral-NeMo 12B$^{\dagger}$ & $-1.47$ & $+1.83$ & 55\% & 1/1 \\
+Llama-2 13B$^{\dagger}$ & $-0.19$ & $+3.64$ & 95\% & 1/1 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\begin{table}[t]
+\caption{Share of the zero-shot gap between first-order allocation and OWL on Llama-3.1-8B closed by each objective or profile alternative (seed 0, bf16 baselines). Band-aware allocation was evaluated in fp16, which agrees with bf16 within 0.2 pp in the Llama comparisons. Task losses use the training splits of CommonsenseQA, SciQ, QASC and RACE, all outside the evaluation set.}
+\label{tab:obj_variants}
+\begin{center}
+\small
+\setlength{\tabcolsep}{6pt}
+\begin{tabular}{lccc}
+\toprule
+Score or profile used for allocation & WANDA 60\% & WANDA 70\% & SparseGPT 70\% \\
+\midrule
+First-order on KL to the dense model & 2\% & $-24\%$ & 26\% \\
+First-order on context-weighted loss & $-2\%$ & $-41\%$ & 13\% \\
+First-order on task answer loss & $-7\%$ & $-51\%$ & 2\% \\
+First-order on task option cross-entropy & 37\% & 33\% & 16\% \\
+First-order re-estimated at the allocated model (damped) & 40\% & 36\% & 45\% \\
+First-order rescaled by band redundancy (C4) & 7\% & 43\% & 47\% \\
+First-order rescaled by band redundancy (task) & 44\% & $-7\%$ & 26\% \\
+First-order with rank mapping (Table~\ref{tab:rank}) & 36\% & 63\% & 69\% \\
+Band-aware allocation (Appendix~\ref{app:bandaware}) & 74\% & 129\% & 74\% \\
+OWL's middle band (Figure~\ref{fig:swap}) & 63\% & 152\% & 103\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\section{Band-aware allocation in detail}
+\label{app:bandaware}
+
+Table~\ref{tab:bandaware} summarises all nine settings of band-aware allocation tuned on held-out tasks ($\delta \in \{0, 3, 6, 10\}$ pp selected on the 512 held-out questions of Section~\ref{sec:lossgap}, averaging $+0.18$ pp over OWL and $+0.43$ pp over rank mapping at 4.8\% lower geometric-mean WikiText-2 PPL). Table~\ref{tab:bandsel} gives the held-out task accuracy for each protection level, which determines $\delta$, together with the perplexity and BoolQ accuracy of the three allocations. Table~\ref{tab:pertask} gives the difference from OWL on each zero-shot task. The SparseGPT settings, pruned block by block in fp32 to fit in T4 memory, are compared with OWL from the bf16 runs. In Llama and Mistral at WANDA 60\%, the selection chose the largest protection level on the grid, and band-aware allocation trails OWL in both. Mistral-7B has no bf16 rank-mapped run, so its rank-mapping spread was chosen on the T4 GPUs by the same rule.
+
+\begin{table}[t]
+\caption{Band-aware allocation across nine settings (seed 0): band ($\delta$ sparsity pp), seven-task accuracy (\%), pp difference vs.\ OWL and rank mapping, and WikiText-2 PPL change vs.\ OWL (geometric mean in final row). T4 fp16, except bf16 baselines $^{\dagger}$(OWL, rank) and $^{\ddagger}$(OWL).}
+\label{tab:bandaware}
+\begin{center}
+\small
+\setlength{\tabcolsep}{7pt}
+\begin{tabular}{llcccc}
+\toprule
+Setting & Band ($\delta$) & Zero-shot (\%) & vs.\ OWL (pp) & vs.\ rank (pp) & PPL vs.\ OWL \\
+\midrule
+Llama, WANDA 60\% & middle (10) & 54.42 & $-0.57$ & $+0.75$ & $0.0\%$ \\
+Llama, WANDA 70\% & middle (6) & 43.63 & $+0.48$ & $+1.53$ & $-3.7\%$ \\
+Llama, SparseGPT 70\%$^{\dagger}$ & middle (6) & 48.60 & $-0.71$ & $+0.14$ & $-4.8\%$ \\
+Qwen, WANDA 60\% & late (6) & 62.85 & $-0.63$ & $+0.30$ & $+0.0\%$ \\
+Qwen, WANDA 70\% & late (3) & 44.28 & $+0.76$ & $-0.08$ & $-20.8\%$ \\
+Qwen, SparseGPT 70\%$^{\dagger}$ & late (3) & 58.06 & $+1.22$ & $+1.17$ & $-6.6\%$ \\
+Mistral, WANDA 60\% & middle (10) & 56.23 & $-0.77$ & $-0.30$ & $+12.3\%$ \\
+Mistral, WANDA 70\% & middle (6) & 45.24 & $+1.06$ & $+0.38$ & $-13.0\%$ \\
+Mistral, SparseGPT 70\%$^{\ddagger}$ & middle (3) & 50.05 & $+0.78$ & $-0.01$ & $-3.4\%$ \\
+\midrule
+Mean & ref. & ref. & $+0.18$ & $+0.43$ & $-4.8\%$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+Per task, band-aware allocation is ahead of OWL on HellaSwag and WinoGrande in eight of nine settings. In the four Llama and Qwen settings where it trails OWL on BoolQ, rank-mapped allocation also trails it, by 1.1--8.4 percentage points. On Mistral, band-aware allocation trails OWL on BoolQ by at most 1.0 percentage point. Averaged over the six tasks other than BoolQ, it is ahead of OWL in eight of nine settings, by 0.6 percentage points on average.
+
+When OWL's spread is chosen on the 512 held-out task questions with the same tie rule, it changes from 0.15 to 0.25 for Llama at WANDA 60\% and from 0.08 to 0.04 for Qwen at WANDA 70\%. For Llama, the re-tuned OWL reaches 54.19\% zero-shot accuracy and a WikiText-2 perplexity of 22.29, against 55.00\% and 17.06 with the C4-chosen spread. For Qwen, it reaches 43.95\% and 57.68 WikiText-2 perplexity, against 43.52\% and 50.62. Band-aware allocation is 0.23 and 0.33 percentage points ahead of the re-tuned OWL in these two settings. In the other four WANDA settings, including both Mistral settings, OWL keeps its spread.
+
+Applying the same task-based spread selection to rank mapping changes its spread in five of the six WANDA settings, leaving only Mistral at WANDA 70\% at 0.15. Specifically, the spread moves from 0.15 to 0.25 on Llama 60\%, 0.25 to 0.08 on Llama 70\%, 0.08 to 0.15 on Mistral 60\%, 0.08 to 0.04 on Qwen 60\%, and 0.15 to 0.04 on Qwen 70\%. Every spread change raises WikiText-2 perplexity relative to C4-selected rank mapping, reaching 18.09 (52.33\% zero-shot accuracy) and 70.10 (40.31\%) on Llama, 9.84 (56.51\%) on Mistral 60\%, and 13.15 (63.53\%) and 52.75 (45.51\%) on Qwen. Averaged across the six WANDA settings, task tuning lowers rank mapping's zero-shot accuracy by 0.17 percentage points (50.51\% against 50.68\% for C4 selection), helping only on Qwen while hurting Llama by 1.3--1.8 percentage points. Band-aware allocation averages 51.11\% across the same six settings, staying 0.60 percentage points ahead of task-tuned rank mapping. It leads by 2.09 and 3.32 percentage points on Llama and by 0.38 percentage points on Mistral at WANDA 70\%, while trailing by 0.68 and 1.23 percentage points on Qwen and by 0.28 percentage points on Mistral at WANDA 60\%. Three of the five changed rank spreads, and both changed OWL spreads (five of seven changed spreads in total), lie at an edge of the grid from 0.04 to 0.25.
+
+The protected band is identified with a clear margin: in the nine settings it recovers 4.3--14.6 percentage points more held-out accuracy than the next band (Table~\ref{tab:joint}). The protection level is chosen with much smaller margins. The chosen $\delta$ leads the next level by 2--6 of the 512 questions (0.4--1.2 percentage points), below the 2.2 percentage point binomial standard error of a single accuracy on 512 questions. We did not store per-question results, which a paired test would need, so the choice among protection levels should be read as noisy. Held-out C4 loss rises with $\delta$ in eight of nine settings, so choosing $\delta$ on C4 loss selects $\delta = 0$ in those settings and $\delta = 3$ for Llama at WANDA 70\%. Task loss on the same 512 questions selects $\delta = 0$ in five settings, whereas task accuracy selects $\delta = 0$ in zero settings.
+
+\begin{table}[t]
+\caption{Selection and results of band-aware allocation. The chosen $\delta$ (bold) has the highest held-out task accuracy, with ties within 0.2 pp going to the smaller $\delta$. The three allocations are band-aware, OWL and rank-mapped first-order. In the SparseGPT settings, OWL values come from the bf16 runs, as do rank-mapped values for Llama and Qwen.}
+\label{tab:bandsel}
+\begin{center}
+\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+ & \multicolumn{4}{c}{Held-out task accuracy at $\delta$ (\%)} & WikiText-2 PPL & C4 PPL & BoolQ accuracy (\%) \\
+Setting & 0 & 3 & 6 & 10 & band-aware / OWL / rank & band-aware / OWL / rank & band-aware / OWL / rank \\
+\midrule
+Llama, WANDA 60\% & 54.1 & 54.9 & 56.4 & \textbf{57.4} & 17.06 / 17.06 / 15.33 & 20.68 / 20.43 / 19.05 & 67.4 / 73.2 / 65.3 \\
+Llama, WANDA 70\% & 38.5 & 40.4 & \textbf{40.8} & 39.5 & 60.64 / 62.98 / 63.10 & 57.60 / 67.58 / 58.31 & 62.2 / 62.1 / 62.3 \\
+Llama, SparseGPT 70\% & 48.4 & 49.2 & \textbf{50.0} & 48.2 & 33.21 / 34.89 / 30.87 & 29.91 / 30.60 / 28.29 & 64.6 / 71.8 / 63.4 \\
+Qwen, WANDA 60\% & 58.6 & 60.4 & \textbf{60.7} & 59.8 & 13.75 / 13.74 / 12.79 & 18.15 / 18.04 / 17.22 & 75.8 / 82.3 / 80.6 \\
+Qwen, WANDA 70\% & 43.8 & \textbf{44.3} & 43.4 & 43.0 & 40.07 / 50.62 / 40.29 & 43.93 / 52.96 / 43.29 & 62.2 / 62.2 / 62.2 \\
+Qwen, SparseGPT 70\% & 53.9 & \textbf{55.5} & 53.9 & 54.3 & 20.07 / 21.49 / 19.41 & 22.31 / 23.60 / 21.60 & 78.1 / 80.2 / 79.1 \\
+Mistral, WANDA 60\% & 55.9 & 56.4 & 56.4 & \textbf{56.8} & 11.39 / 10.15 / 9.50 & 13.86 / 12.84 / 12.30 & 69.0 / 70.0 / 69.6 \\
+Mistral, WANDA 70\% & 43.8 & 44.3 & \textbf{45.7} & 45.3 & 28.40 / 32.64 / 25.82 & 29.28 / 34.84 / 28.02 & 62.2 / 62.3 / 62.2 \\
+Mistral, SparseGPT 70\% & 51.2 & \textbf{51.6} & 50.2 & 50.2 & 18.14 / 18.77 / 16.99 & 18.70 / 20.00 / 18.10 & 62.5 / 63.2 / 63.3 \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+\begin{table}[t]
+\caption{Zero-shot accuracy of band-aware allocation minus that of OWL, per task, in percentage points (seed 0). HellaSwag, ARC-Challenge and OpenBookQA use length-normalised accuracy. In the WANDA 70\% settings, both allocations score within 0.1 pp of BoolQ's majority-class rate of 62.2\%. In the SparseGPT settings, OWL comes from the bf16 runs.}
+\label{tab:pertask}
+\begin{center}
+\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccccc}
+\toprule
+Setting & BoolQ & RTE & HellaSwag & WinoGrande & ARC-e & ARC-c & OBQA & Mean (7) & Mean (6, no BoolQ) \\
+\midrule
+Llama, WANDA 60\% & $-5.75$ & $-1.08$ & $+1.21$ & $+0.71$ & $+0.67$ & $+2.22$ & $-2.00$ & $-0.57$ & $+0.29$ \\
+Llama, WANDA 70\% & $+0.06$ & $+0.00$ & $+1.04$ & $+3.79$ & $-0.76$ & $-0.17$ & $-0.60$ & $+0.48$ & $+0.55$ \\
+Llama, SparseGPT 70\% & $-7.25$ & $+0.00$ & $+1.75$ & $+1.82$ & $-1.94$ & $-0.17$ & $+0.80$ & $-0.71$ & $+0.38$ \\
+Qwen, WANDA 60\% & $-6.45$ & $-1.81$ & $+0.01$ & $+0.32$ & $+1.77$ & $+0.94$ & $+0.80$ & $-0.63$ & $+0.34$ \\
+Qwen, WANDA 70\% & $+0.03$ & $+0.00$ & $+1.56$ & $+1.26$ & $+0.63$ & $+1.02$ & $+0.80$ & $+0.76$ & $+0.88$ \\
+Qwen, SparseGPT 70\% & $-2.11$ & $+3.61$ & $+1.29$ & $+1.10$ & $+1.73$ & $-0.68$ & $+3.60$ & $+1.22$ & $+1.78$ \\
+Mistral, WANDA 60\% & $-0.98$ & $-4.33$ & $+0.36$ & $-0.87$ & $-0.67$ & $+1.88$ & $-0.80$ & $-0.77$ & $-0.74$ \\
+Mistral, WANDA 70\% & $-0.09$ & $+0.00$ & $+2.56$ & $+0.39$ & $+2.74$ & $+1.19$ & $+0.60$ & $+1.06$ & $+1.25$ \\
+Mistral, SparseGPT 70\% & $-0.67$ & $+0.72$ & $+1.77$ & $+0.63$ & $+0.34$ & $+2.05$ & $+0.60$ & $+0.78$ & $+1.02$ \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+\section{Token-level comparison}
+\label{app:tokens}
+
+On Llama-3.1-8B at WANDA 70\%, where the OWL and first-order allocations reach almost the same average loss, the first-order allocation predicts rare tokens better and frequent tokens, including pronouns and verb forms, worse. On Mistral and Yi the first-order allocation has lower loss in nearly every frequency decile, so this trade is specific to Llama (Tables~\ref{tab:tokens} and~\ref{tab:toptokens}).
+
+\begin{table}[t]
+\caption{Mean WikiText-2 loss (nats per token) of the OWL and first-order allocations at WANDA 70\%, by token-frequency decile (unigram frequency in 20{,}000 C4 documents). Negative differences favour the first-order allocation.}
+\label{tab:tokens}
+\begin{center}
+\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccccc}
+\toprule
+Frequency decile & \multicolumn{3}{c}{Llama-3.1-8B} & \multicolumn{3}{c}{Mistral-7B-v0.3} & \multicolumn{3}{c}{Yi-1.5-6B-Chat} \\
+ & OWL & First-order & Diff. & OWL & First-order & Diff. & OWL & First-order & Diff. \\
+\midrule
+1 (rarest) & 7.32 & 6.59 & $-0.73$ & 5.39 & 5.06 & $-0.34$ & 7.34 & 6.93 & $-0.41$ \\
+2  & 6.22 & 6.12 & $-0.10$ & 5.37 & 5.05 & $-0.31$ & 6.67 & 6.23 & $-0.44$ \\
+3  & 5.63 & 5.61 & $-0.01$ & 4.70 & 4.38 & $-0.32$ & 5.45 & 4.89 & $-0.56$ \\
+4  & 4.47 & 4.58 & $+0.11$ & 4.28 & 4.04 & $-0.24$ & 5.65 & 5.28 & $-0.37$ \\
+5  & 3.93 & 4.17 & $+0.25$ & 3.70 & 3.38 & $-0.31$ & 4.64 & 4.37 & $-0.27$ \\
+6  & 4.60 & 4.64 & $+0.04$ & 3.41 & 3.23 & $-0.18$ & 3.20 & 3.02 & $-0.18$ \\
+7  & 3.19 & 3.34 & $+0.15$ & 2.90 & 2.86 & $-0.04$ & 1.95 & 1.82 & $-0.13$ \\
+8  & 2.84 & 2.91 & $+0.07$ & 2.00 & 2.01 & $+0.01$ & 1.99 & 2.01 & $+0.02$ \\
+9  & 2.30 & 2.29 & $-0.00$ & 2.01 & 1.73 & $-0.28$ & 1.31 & 1.20 & $-0.12$ \\
+10 (most frequent) & 1.39 & 1.61 & $+0.23$ & 1.42 & 1.45 & $+0.03$ & 2.20 & 1.43 & $-0.77$ \\
+\midrule
+All tokens & 4.15 & 4.15 & $+0.00$ & 3.49 & 3.29 & $-0.20$ & 4.04 & 3.71 & $-0.32$ \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+\begin{table}[t]
+\caption{Tokens (at least 200 occurrences) with the largest mean loss difference between the first-order and OWL allocations at WANDA 70\%.}
+\label{tab:toptokens}
+\begin{center}
+\small
+\begin{tabular}{lp{5.8cm}p{5.8cm}}
+\toprule
+Model & Largest gains for first-order & Largest losses for first-order \\
+\midrule
+Llama-3.1-8B & \texttt{(space)}, \texttt{(space)}, \texttt{Manila}, \texttt{or}, \texttt{during}, \texttt{(}, \texttt{from}, \texttt{which}, \texttt{\textemdash}, \texttt{up} & \texttt{He}, \texttt{were}, \texttt{200}, \texttt{201}, \texttt{"}, \texttt{was}, \texttt{194}, \texttt{The}, \texttt{him}, \texttt{his} \\
+Mistral-7B-v0.3 & \texttt{iron}, \texttt{or}, \texttt{)}, \texttt{;}, \texttt{(space)}, \texttt{ic}, \texttt{@}, \texttt{up}, \texttt{Man}, \texttt{=} & \texttt{\textendash}, \texttt{G}, \texttt{F}, \texttt{W}, \texttt{also}, \texttt{first}, \texttt{H}, \texttt{,}, \texttt{J}, \texttt{during} \\
+Yi-1.5-6B-Chat & \texttt{head}, \texttt{@}, \texttt{@}, \texttt{him}, \texttt{(space)}, \texttt{time}, \texttt{he}, \texttt{ero}, \texttt{his}, \texttt{)} & \texttt{;}, \texttt{:}, \texttt{or}, \texttt{nar}, \texttt{9}, \texttt{On}, \texttt{5}, \texttt{during}, \texttt{The}, \texttt{The} \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\section{Joint restoration in every setting}
+\label{app:joint}
+
+Table~\ref{tab:joint} gives the full 15-setting task loss and held-out task accuracy recovered by restoring each band of the uniformly pruned model jointly and by restoring the whole model, while Figure~\ref{fig:conversion} plots recovered accuracy against recovered task loss for single blocks and jointly restored bands. Dividing the accuracy recovered by the loss recovered gives each band's conversion rate. In Llama, Mistral and Yi, the middle band's rate is 0.7--1.9 times the whole-model rate (median $1.1\times$), the early band's is 0.2--0.8 times (median $0.6\times$) and the late band's is 0.3--0.5 times (median $0.4\times$).
+
+\begin{figure}[t]
+\begin{center}
+\includegraphics[width=0.94\textwidth]{fig_conversion.pdf}
+\end{center}
+\caption{Held-out task accuracy recovered against task loss recovered, for single blocks (grey) and for bands restored jointly (three settings per model). The dashed line marks the single-block conversion rate.}
+\label{fig:conversion}
+\end{figure}
+
+The last column of Table~\ref{tab:joint} measures super-additivity in accuracy. The excess is positive in all three Llama settings and averages $+7.7$ pp there. Over the nine settings of Mistral, Yi and instruction-tuned Qwen2.5-7B it averages $+0.5$ pp, with a 95\% bootstrap interval over settings of $[-2.8, +3.5]$ pp, and five of the nine values are positive (one-sided sign test $p = 0.50$). Because the excess sums 11 or 12 single-block accuracy changes measured on the same 512 questions, values of several percentage points in either direction can arise from sampling noise alone.
+
+\begin{table}[t]
+\caption{Joint restoration of the uniformly pruned model across all fifteen core settings: task loss recovered (nats per token) / held-out task accuracy recovered (pp) on 512 questions from CommonsenseQA, SciQ, QASC and RACE. The whole model is the dense model. The early, middle and late bands cover the first 20\%, 20--60\% and last 40\% of normalised depth. The last column gives the accuracy recovered by restoring the middle band jointly minus the sum of its single-block accuracy gains (pp).}
+\label{tab:joint}
+\begin{center}
+\small
+\setlength{\tabcolsep}{5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+Setting & Whole model & Early band & Middle band & Late band & Middle excess \\
+\midrule
+Llama-3.1-8B, WANDA 60\% & 0.69 / 15.6 & 0.16 / 2.7 & 0.41 / 13.3 & 0.27 / 1.8 & $+4.3$ \\
+Llama-3.1-8B, WANDA 70\% & 2.50 / 31.2 & 0.87 / 4.3 & 1.47 / 18.9 & 0.63 / 2.5 & $+12.5$ \\
+Llama-3.1-8B, SparseGPT 70\% & 1.28 / 20.9 & 0.55 / 5.1 & 0.71 / 12.1 & 0.45 / 2.7 & $+6.2$ \\
+Mistral-7B, WANDA 60\% & 0.52 / 8.2 & 0.16 / 2.1 & 0.28 / 6.6 & 0.20 / 1.2 & $+4.1$ \\
+Mistral-7B, WANDA 70\% & 2.09 / 25.2 & 0.90 / 5.3 & 1.02 / 14.1 & 0.76 / 2.7 & $-0.4$ \\
+Mistral-7B, SparseGPT 70\% & 1.01 / 15.8 & 0.50 / 5.7 & 0.54 / 10.5 & 0.38 / 1.6 & $+1.8$ \\
+Yi-1.5-6B, WANDA 60\% & 0.08 / 9.0 & 0.19 / 4.5 & 0.06 / 6.2 & 0.11 / 5.9 & $+5.3$ \\
+Yi-1.5-6B, WANDA 70\% & 1.94 / 29.9 & 0.94 / 4.1 & 1.18 / 12.3 & 0.98 / 6.8 & $-6.1$ \\
+Yi-1.5-6B, SparseGPT 70\% & 0.63 / 16.8 & 0.40 / 7.2 & 0.17 / 8.8 & 0.30 / 4.3 & $+0.4$ \\
+Qwen2.5-7B, WANDA 60\% & 0.04 / 5.7 & $-0.03$ / 0.6 & $-0.01$ / $-0.2$ & 0.01 / 7.0 & $+0.0$ \\
+Qwen2.5-7B, WANDA 70\% & 0.99 / 20.3 & 0.49 / 4.5 & 0.26 / 7.2 & 0.23 / 11.5 & $-8.4$ \\
+Qwen2.5-7B, SparseGPT 70\% & 0.34 / 8.6 & 0.19 / 0.0 & 0.08 / 0.6 & 0.02 / 6.6 & $+7.6$ \\
+Qwen2.5-7B (base), WANDA 60\% & 0.43 / 5.1 & $-0.01$ / 0.6 & 0.05 / $-0.8$ & 0.41 / 6.8 & $-5.5$ \\
+Qwen2.5-7B (base), WANDA 70\% & 1.75 / 21.7 & 0.57 / 3.9 & 0.71 / 9.4 & 0.86 / 10.0 & $+3.5$ \\
+Qwen2.5-7B (base), SparseGPT 70\% & 0.67 / 11.3 & 0.10 / 3.3 & 0.15 / 3.5 & 0.49 / 11.7 & $-7.6$ \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+\section{Computational cost}
+\label{app:cost}
+
+Table~\ref{tab:cost} gives the wall-clock time of each experimental step for the 6B to 8B models. The first-order estimate needs one forward and backward pass over 64 sequences of 512 tokens on the uniformly pruned model, keeping weights, gradients and weight changes on the GPU (roughly three times weight memory). Joint restoration copies the dense weights of a band into the pruned model and back, requiring CPU copies and zero additional GPU memory. Band-aware allocation and OWL both select a spread with four pruning runs, while band-aware adds the first-order pass, three band restorations and four pruning runs with task evaluation (about 7 minutes on an H100 for WANDA and 25 minutes for SparseGPT). Anonymised reproduction scripts are available at \url{https://anonymous.4open.science/r/not-all-nats-are-equal-anon-131E/}, and we will release all per-layer restoration benefits and allocation profiles upon acceptance.
+
+\begin{table}[t]
+\caption{Wall-clock time per setting for the 6B to 8B models. Ranges span models and settings. $^{a}$Measured for KL-divergence and context-weighted variants on Llama-3.1-8B, which need at least as much computation as the first-order estimate on C4. $^{b}$Run time of the full joint-restoration experiment divided by the number of configurations, including model loading and pruning. $^{c}$Estimated from the measured cost of one pruning run and one restored configuration.}
+\label{tab:cost}
+\begin{center}
+\small
+\setlength{\tabcolsep}{5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+ & \multicolumn{2}{c}{One H100, bf16} & \multicolumn{2}{c}{Two T4, fp16} \\
+Step & WANDA & SparseGPT & WANDA & SparseGPT \\
+\midrule
+First-order pass, with model loading and uniform pruning$^{a}$ & $\le$1.2 min & $\le$6 min & n/a & n/a \\
+One restored configuration scored on 512 questions and C4$^{b}$ & 13--22 s & 18--28 s & n/a & n/a \\
+All single-block and group restorations of one setting & 11--18 min & 15--23 min & n/a & n/a \\
+One pruning run with perplexity evaluation & 0.8--0.9 min & 4.2--5.0 min & 6--8 min & 60--66 min \\
+Spread selection (four pruning runs) & 3.1--3.5 min & 17--20 min & 30--31 min & 4.0 h \\
+Choice of $\delta$ (four pruning runs with task evaluation) & 4--5 min$^{c}$ & 18--22 min$^{c}$ & 40--48 min & 4.3--4.7 h \\
+Pruning with seven-task zero-shot evaluation & 3.8--4.9 min & 7.2--8.1 min & 79--86 min & 2.3 h \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+\section{Cross-family band generalisation, BoolQ calibration and task formats}
+\label{app:pathb}
+
+Figure~\ref{fig:crossfamily} and Tables~\ref{tab:app_b2}--\ref{tab:app_b3} provide the full measurements summarised in Section~\ref{sec:bandpred} (the BoolQ and task-format split plot appears in main Figure~\ref{fig:boolq_tasks}). Across the ten initial models at 70\% WANDA sparsity (Table~\ref{tab:app_b2}), restoring the task-carrying band expands option-score dispersion ($\sigma_{\text{opt}}$, the standard deviation of option log-likelihoods across candidate choices) and reduces conditional cross-entropy over the option set, whereas early-band restoration often reduces option mass while shrinking dispersion.
+
+\begin{figure}[t]
+\begin{center}
+\includegraphics[width=\textwidth]{fig_crossfamily.pdf}
+\end{center}
+\caption{Zero-pruning band prediction across sixteen models (70\% WANDA, normalised depth bands 0--20\% / 20--60\% / 60--100\%). (a) Median dense block-influence ratio $\mathrm{BI}_{\text{med}}$ against middle minus late accuracy gain (pp): all nine models above $1.5\times$ are middle-band (two tested after the threshold was set), while the six below $1\times$ span three late-band, two early-band (Falcon3-7B, Gemma-7B) and one middle-band model (Gemma-2-2B). (b) Relative MLP update norm $\mathrm{MLP}_{\text{rel}}$ misclassifies three middle-band models (OLMo-2, Qwen3, Phi-3.5) below $1.0\times$. (c) Layerwise dense $\mathrm{BI}_l$ depth profiles showing Qwen3-8B's shift from Qwen2.5's late peak into the middle band and Phi-3.5-mini's final-layer spike ($\mathrm{BI}_{31} = 0.62$).}
+\label{fig:crossfamily}
+\end{figure}
+
+Table~\ref{tab:app_screen} details the three models screened for $\mathrm{BI}_{\text{med}} < 1\times$ (OLMo-1-7B, Gemma-7B and Gemma-2-2B) and the three prospective tests (Llama-3.2-3B, Mistral-NeMo-12B and SmolLM2-1.7B), including equal-third band checks and 60\% WANDA MMLU. The same screen also measured Falcon3-3B ($0.78\times$), whose band we have not measured. On Llama-3.2-3B and Mistral-NeMo-12B, both prospective middle-band predictions hold by 7.4 pp and 14.2 pp over the runner-up (about 3.5 and 7 standard errors on 512 questions), and 60\% WANDA agrees on MMLU, BoolQ and RTE. Under equal-third bands, Mistral-NeMo-12B's first third, which contains five blocks of the 20--60\% band, edges out its middle third ($+8.8$ pp vs.\ $+7.6$ pp).
+
+Table~\ref{tab:app_b3} reports the five-model BoolQ evaluation (all 3,270 validation items) alongside 1,425-item stratified zero-shot MMLU and RTE at 60\% WANDA sparsity. On Llama-3.1-8B, Mistral-7B, Yi-1.5-6B and Qwen2.5-7B-Instruct, middle-band restoration leads across raw accuracy, ROC-AUC and oracle-threshold accuracy, with Mistral-7B and Qwen2.5-7B-Instruct matching or exceeding their dense ROC-AUC (0.902 vs.\ 0.900 and 0.928 vs.\ 0.925). On base Qwen2.5-7B, middle and late restoration nearly tie on raw BoolQ accuracy (82.9\% vs.\ 83.0\%) and ROC-AUC (0.901 vs.\ 0.902), with late restoration ahead on oracle-threshold accuracy (84.4\% vs.\ 83.0\%). For the dense tuned-lens truncation test described in Section~\ref{sec:bandpred}, we trained affine translators ($h \mapsto h + A_l h + b_l$) for 600 AdamW steps over 1.05M C4 tokens with zero task data, finding that Llama-3.1-8B reaches 62.88\% full 14,042-item MMLU at layer 19 (vs.\ 63.71\% dense, $1.66\times$ scoring speedup) and 71.1\% RTE at layer 20 (vs.\ 70.8\% dense), while WikiText-2 perplexity remains 71.3 (vs.\ 6.24 dense) and Mean-7 drops $-12.25$ pp. On Qwen2.5-7B-Instruct, MMLU stays at 23.07\% at layer 18 and reaches 64.72\% only at layer 24 (vs.\ 70.38\% dense, Mean-7 $-6.37$ pp).
+
+\begin{table}[t]
+\caption{Ten-model cross-family band localisation and mechanistic decomposition at 70\% WANDA sparsity (fixed 0--20\% / 20--60\% / 60--100\% bands, 512 held-out continuation MCQA questions). $\mathrm{BI}_{\text{mean}}$ and $\mathrm{BI}_{\text{med}}$ are mean and median dense C4 block-influence ratios (middle over late). On Phi-3.5-mini, the last three layers have dense $\mathrm{BI}_l = [0.018, 0.023, 0.618]$, shifting $\mathrm{BI}_{\text{mean}}$ below $1\times$ while $\mathrm{BI}_{\text{med}}$ stays $1.83\times$. Core five BoolQ ROC-AUC appears at 60\% WANDA in Table~\ref{tab:app_b3}.}
+\label{tab:app_b2}
+\begin{center}
+\small
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccccccc}
+\toprule
+Model & $L$ & $\mathrm{BI}_{\text{mean}}$ & $\mathrm{BI}_{\text{med}}$ & $\mathrm{MLP}_{\text{rel}}$ & Base acc (\%) & $+E$ / $+M$ / $+L$ (pp) & $\sigma_{\text{opt}}$ ($b / E / M / L$) & Option mass NLL ($b / E / M / L$) & BoolQ AUC ($b / E / M / L$) \\
+\midrule
+Llama-3.1-8B & 32 & 1.56$\times$ & 2.54$\times$ & 1.15$\times$ & 33.0 & $+4.7$ / \textbf{+20.5} / $+3.7$ & 4.11 / 3.52 / \textbf{4.67} / 3.67 & 12.1 / 11.4 / \textbf{8.8} / 11.6 & n/a \\
+Mistral-7B-v0.3 & 32 & 1.82$\times$ & 2.17$\times$ & 1.04$\times$ & 37.5 & $+4.7$ / \textbf{+14.6} / $+3.1$ & 4.19 / 3.54 / \textbf{4.62} / 3.51 & 12.2 / 11.1 / \textbf{8.9} / 11.0 & n/a \\
+Phi-3.5-mini-inst. & 32 & 0.67$\times$ & 1.83$\times$ & 0.88$\times$ & 35.2 & $+7.2$ / \textbf{+15.8} / $+1.4$ & 6.01 / 4.69 / \textbf{6.80} / 5.27 & 21.0 / 21.1 / 20.2 / \textbf{18.5} & 0.544 / 0.577 / \textbf{0.813} / 0.566 \\
+Yi-1.5-6B-Chat & 32 & 1.59$\times$ & 1.76$\times$ & 1.20$\times$ & 31.6 & $+4.5$ / \textbf{+12.3} / $+7.0$ & 4.40 / 3.64 / \textbf{4.85} / 4.04 & 18.9 / 16.8 / 17.5 / 16.8 & n/a \\
+Qwen3-8B & 36 & 1.51$\times$ & 1.68$\times$ & 0.84$\times$ & 43.2 & $+3.5$ / \textbf{+12.7} / $+9.2$ & 3.97 / 3.83 / \textbf{5.05} / 4.95 & 11.4 / 10.6 / \textbf{8.6} / 13.0 & 0.700 / 0.741 / \textbf{0.902} / 0.755 \\
+Gemma-2-9B & 42 & 1.44$\times$ & 1.61$\times$ & 1.83$\times$ & 38.9 & $+2.1$ / \textbf{+15.2} / $+9.2$ & 4.47 / 4.23 / \textbf{4.81} / 4.36 & 13.0 / 11.5 / \textbf{9.0} / 10.5 & 0.536 / 0.525 / \textbf{0.860} / 0.607 \\
+OLMo-2-1124-7B & 32 & 1.72$\times$ & 1.54$\times$ & 0.31$\times$ & 45.3 & $+6.2$ / \textbf{+13.3} / $+5.9$ & 3.70 / 4.04 / \textbf{4.48} / 3.56 & 9.5 / 7.4 / \textbf{6.1} / 8.3 & 0.641 / 0.743 / \textbf{0.829} / 0.690 \\
+Qwen2.5-7B-Inst. & 28 & 0.85$\times$ & 0.97$\times$ & 0.62$\times$ & 45.7 & $+2.7$ / $+5.5$ / \textbf{+11.9} & 4.30 / 4.12 / 5.18 / \textbf{5.62} & 11.2 / \textbf{9.9} / 11.8 / 11.5 & n/a \\
+Qwen2.5-7B (base) & 28 & 0.80$\times$ & 0.89$\times$ & 0.61$\times$ & 41.2 & $+5.1$ / $+10.0$ / \textbf{+10.4} & 3.84 / 3.53 / \textbf{4.23} / 3.77 & 11.0 / 9.7 / 8.2 / \textbf{8.2} & n/a \\
+Falcon3-7B-Base & 28 & 0.67$\times$ & 0.72$\times$ & 0.68$\times$ & 38.3 & \textbf{+9.2} / $+7.0$ / $+3.9$ & 3.54 / 3.58 / 3.56 / \textbf{3.78} & 11.8 / \textbf{9.6} / 10.6 / 10.9 & 0.614 / 0.729 / \textbf{0.757} / 0.647 \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+\begin{table}[t]
+\caption{Late-band screen and prospective test at 70\% WANDA (512 held-out continuation MCQA questions, BoolQ ROC-AUC at 70\% and zero-shot MMLU on 1,425 items at 60\% WANDA). Models in the top block were screened for $\mathrm{BI}_{\text{med}} < 1.0$. $^{\ddagger}$Predicted before measurement: Llama-3.2-3B and Mistral-NeMo-12B were predicted middle via $\mathrm{BI}_{\text{med}} \ge 1.5$, and SmolLM2-1.7B was tested at the boundary.}
+\label{tab:app_screen}
+\begin{center}
+\small
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccccc}
+\toprule
+ & & & & & \multicolumn{2}{c}{$+E$ / $+M$ / $+L$ continuation MCQA (pp)} & & & \\
+\cmidrule(lr){6-7}
+Model & $L$ & $\mathrm{BI}_{\text{mean}}$ & $\mathrm{BI}_{\text{med}}$ (thirds) & $\mathrm{MLP}_{\text{rel}}$ & 0--20/20--60/60--100\% & equal thirds & Base acc (\%) & BoolQ AUC ($b / E / M / L$) & MMLU W60 ($b / E / M / L$) \\
+\midrule
+OLMo-1-7B & 32 & 0.95$\times$ & 0.92$\times$ (0.89$\times$) & 0.79$\times$ & $+4.1$ / $+3.7$ / \textbf{+7.8} & $+5.5$ / $+6.8$ / $+6.8$ & 36.9 & 0.570 / 0.594 / \textbf{0.647} / 0.616 & 25.9 / 29.3 / 29.2 / \textbf{36.8} \\
+Gemma-7B & 28 & 0.55$\times$ & 0.74$\times$ (0.67$\times$) & 0.56$\times$ & \textbf{+14.1} / $+5.1$ / $+5.5$ & \textbf{+17.2} / $+4.9$ / $+5.7$ & 22.9 & 0.505 / 0.513 / 0.504 / 0.513 & 23.2 / \textbf{36.4} / 30.4 / 23.1 \\
+Gemma-2-2B & 26 & 1.12$\times$ & 0.96$\times$ (1.09$\times$) & 2.70$\times$ & $+3.3$ / \textbf{+10.7} / $+4.1$ & $+3.1$ / \textbf{+10.0} / $+3.1$ & 37.3 & 0.504 / 0.510 / \textbf{0.658} / 0.532 & 28.6 / 29.9 / \textbf{37.4} / 31.1 \\
+\midrule
+Mistral-NeMo-12B$^{\ddagger}$ & 40 & 1.37$\times$ & 3.07$\times$ (2.89$\times$) & 1.06$\times$ & $+2.0$ / \textbf{+16.2} / $+1.2$ & \textbf{+8.8} / $+7.6$ / $+0.2$ & 38.5 & 0.509 / 0.532 / \textbf{0.825} / 0.529 & 41.1 / 47.9 / \textbf{58.1} / 42.3 \\
+Llama-3.2-3B$^{\ddagger}$ & 28 & 1.78$\times$ & 2.36$\times$ (2.30$\times$) & 1.16$\times$ & $+0.8$ / \textbf{+10.7} / $+3.3$ & $+3.5$ / \textbf{+5.1} / $+2.9$ & 36.7 & 0.517 / 0.535 / \textbf{0.706} / 0.504 & 23.4 / 33.8 / \textbf{42.9} / 26.2 \\
+SmolLM2-1.7B$^{\ddagger}$ & 24 & 0.62$\times$ & 1.01$\times$ (0.93$\times$) & 0.76$\times$ & $+4.5$ / \textbf{+6.8} / $+4.7$ & \textbf{+4.5} / $+2.9$ / \textbf{+4.5} & 27.3 & 0.466 / 0.503 / 0.491 / 0.495 & 24.4 / 25.3 / \textbf{29.5} / 26.0 \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+\begin{table}[t]
+\caption{Band restoration on BoolQ (all 3,270 validation items, five models), stratified zero-shot MMLU (1,425 items, 25 per subject) and zero-shot RTE at 60\% WANDA sparsity. Bold marks the best restored band in each model block. Prior gap is oracle-threshold accuracy minus raw accuracy (pp).}
+\label{tab:app_b3}
+\begin{center}
+\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llccccccc}
+\toprule
+Model & Condition & BoolQ raw (\%) & BoolQ ROC-AUC & BoolQ oracle (\%) & Prior gap (pp) & Pred.\ Yes frac. & MMLU (\%) & RTE (\%) \\
+\midrule
+Llama-3.1-8B & Dense & 83.24 & 0.9023 & 83.73 & $+0.49$ & 0.644 & 66.04 & 71.12 \\
+ & Uniform W60\% & 70.95 & 0.7700 & 71.59 & $+0.64$ & 0.793 & 31.51 & 52.71 \\
+ & Restore early & 73.06 & 0.7979 & 73.82 & $+0.76$ & 0.738 & 39.23 & 53.79 \\
+ & Restore middle & \textbf{81.22} & \textbf{0.8893} & \textbf{81.80} & $+0.58$ & 0.659 & \textbf{50.74} & \textbf{58.48} \\
+ & Restore late & 71.41 & 0.7821 & 72.14 & $+0.73$ & 0.646 & 33.61 & 54.15 \\
+\midrule
+Mistral-7B-v0.3 & Dense & 83.03 & 0.8995 & 83.33 & $+0.31$ & 0.612 & n/a & n/a \\
+ & Uniform W60\% & 73.88 & 0.8377 & 76.33 & $+2.45$ & 0.798 & n/a & n/a \\
+ & Restore early & 76.91 & 0.8493 & 77.58 & $+0.67$ & 0.745 & n/a & n/a \\
+ & Restore middle & \textbf{81.87} & \textbf{0.9022} & \textbf{83.94} & $+2.08$ & 0.713 & n/a & n/a \\
+ & Restore late & 76.51 & 0.8639 & 79.17 & $+2.66$ & 0.522 & n/a & n/a \\
+\midrule
+Yi-1.5-6B-Chat & Dense & 83.09 & 0.9154 & 84.80 & $+1.71$ & 0.570 & n/a & n/a \\
+ & Uniform W60\% & 76.82 & 0.8406 & 77.25 & $+0.43$ & 0.652 & n/a & n/a \\
+ & Restore early & 79.30 & 0.8680 & 79.60 & $+0.31$ & 0.651 & n/a & n/a \\
+ & Restore middle & \textbf{81.83} & \textbf{0.8980} & \textbf{82.97} & $+1.13$ & 0.576 & n/a & n/a \\
+ & Restore late & 77.89 & 0.8584 & 78.84 & $+0.95$ & 0.558 & n/a & n/a \\
+\midrule
+Qwen2.5-7B-Instruct & Dense & 86.02 & 0.9245 & 87.13 & $+1.10$ & 0.565 & 73.40 & 83.75 \\
+ & Uniform W60\% & 82.20 & 0.9055 & 84.10 & $+1.90$ & 0.563 & 57.19 & 78.34 \\
+ & Restore early & 83.27 & 0.9034 & 84.13 & $+0.86$ & 0.591 & 61.26 & 82.67 \\
+ & Restore middle & \textbf{86.33} & \textbf{0.9279} & \textbf{86.42} & $+0.09$ & 0.618 & \textbf{68.84} & \textbf{83.39} \\
+ & Restore late & 81.74 & 0.9030 & 84.10 & $+2.35$ & 0.523 & 61.68 & 79.78 \\
+\midrule
+Qwen2.5-7B (base) & Dense & 85.14 & 0.9182 & 85.23 & $+0.09$ & 0.622 & 74.18 & 81.23 \\
+ & Uniform W60\% & 79.94 & 0.8908 & 82.63 & $+2.69$ & 0.765 & 55.86 & 72.56 \\
+ & Restore early & 80.31 & 0.8925 & 82.45 & $+2.14$ & 0.748 & 60.77 & 74.37 \\
+ & Restore middle & 82.87 & 0.9011 & 83.03 & $+0.15$ & 0.669 & \textbf{67.86} & \textbf{78.70} \\
+ & Restore late & \textbf{82.97} & \textbf{0.9021} & \textbf{84.40} & $+1.44$ & 0.580 & 61.12 & 77.26 \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+\section{Calibration-only WANDA pruning across five families and three seeds}
+\label{app:pathc1}
+
+Tables~\ref{tab:app_pathc1} and~\ref{tab:app_pathc1_w60} report the complete five-model, three-seed ($n = 15$) results for 70\% and 60\% WANDA pruning summarised in Section~\ref{sec:zerotask}. All methods select their spread $\lambda \in \{0.04, 0.08, 0.15, 0.25\}$ strictly on held-out C4 loss (zero task data) in uniform bf16. For OWL+abs \citep{jing2026absorption}, we run Algorithm~1 verbatim on each seed's C4-selected OWL profile using five Gaussian perturbation probes ($\eta=10^{-2}$) per layer and select $\beta \in \{0.05, 0.10, 0.20, 0.50\}$ on held-out C4 loss. On LLaMA-2-7B, the Gaussian absorption ratio spans a $21\times$ contrast from early to late layers ($r_1 = 19.08$ vs.\ $r_{30} = 0.91$) and $\beta=0.50$ lowers perplexity by 18.7\% (Appendix~\ref{app:validation}). Modern 7B to 9B models exhibit flatter absorption ratios (for example $r_1 = 5.31$ vs.\ $r_{30} = 1.08$ on Llama-3.1-8B and $r_4 = 4.95$ vs.\ $r_{26} = 1.15$ on Qwen2.5-7B), so C4 selection chooses small $\beta \in \{0.05, 0.10\}$ yielding modest Mean-7 gains ($+0.19$ pp over OWL at 70\% WANDA across 15 runs). On seed~0 Llama-3.1-8B and Qwen2.5-7B-Instruct at 70\% WANDA, we also tested parameter-free $\mathrm{BI}$+FO rank summation, which reached the lowest single-seed WikiText-2 perplexity (58.65 and 37.25) with Mean-7 accuracies of 43.07\% and 44.10\%.
+
+\begin{table}[t]
+\caption{Full 70\% WANDA non-uniform pruning results without task data across five families and three calibration seeds ($n = 15$, bf16, C4-selected spread and $\beta$). Paired differences for $\mathrm{BI}_{\text{med}}$+FO over OWL, OWL+abs and FO rank are $+1.15$ pp (15/15 wins), $+0.96$ pp (14/15 wins) and $+0.50$ pp (10/15 wins). $^{\dagger}$Chunking without \texttt{<bos>} inflates Gemma-2-9B perplexities. $^{\ddagger}$Geometric-mean perplexities across the four standard-BOS models ($n = 12$).}
+\label{tab:app_pathc1}
+\begin{center}
+\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llccccc}
+\toprule
+Model & Method & Mean-7 (\%, mean $\pm$ SD) & MMLU (\%, mean $\pm$ SD) & BoolQ AUC & WT PPL (gmean) & C4 PPL (gmean) \\
+\midrule
+Llama-3.1-8B & OWL \citep{yin2024owl} & 43.06 $\pm$ 0.08 & 23.35 $\pm$ 0.08 & 0.645 & 63.08 & 65.72 \\
+($\mathrm{BI}_{\text{med}}=2.73$, & OWL+abs \citep{jing2026absorption} & 43.40 $\pm$ 0.06 & 23.44 $\pm$ 0.19 & \textbf{0.660} & 64.21 & 65.23 \\
+2.54--2.85, mid) & FO rank & 42.62 $\pm$ 0.29 & 23.42 $\pm$ 0.04 & 0.576 & 60.72 & \textbf{57.98} \\
+ & $\mathrm{BI}_{\text{med}}$+FO ($\delta{=}5\%$) & \textbf{44.17 $\pm$ 0.53} & \textbf{25.54 $\pm$ 2.49} & 0.648 & \textbf{57.52} & 58.69 \\
+\midrule
+Mistral-7B-v0.3 & OWL \citep{yin2024owl} & 44.17 $\pm$ 0.29 & 28.16 $\pm$ 1.37 & 0.677 & 32.91 & 34.31 \\
+($\mathrm{BI}_{\text{med}}=2.20\times$, & OWL+abs \citep{jing2026absorption} & 44.16 $\pm$ 0.24 & \textbf{29.50 $\pm$ 0.79} & 0.683 & 32.95 & 33.88 \\
+pred.\ middle) & FO rank & 44.80 $\pm$ 0.13 & 24.14 $\pm$ 0.57 & 0.677 & \textbf{25.75} & \textbf{27.59} \\
+ & $\mathrm{BI}_{\text{med}}$+FO ($\delta{=}5\%$) & \textbf{45.23 $\pm$ 0.20} & 27.70 $\pm$ 0.96 & \textbf{0.725} & 27.58 & 28.43 \\
+\midrule
+Qwen3-8B & OWL \citep{yin2024owl} & 42.64 $\pm$ 0.38 & 29.26 $\pm$ 2.43 & 0.634 & 63.70 & 64.38 \\
+($\mathrm{BI}_{\text{med}}=1.68\times$, & OWL+abs \citep{jing2026absorption} & 43.08 $\pm$ 0.63 & 31.20 $\pm$ 3.17 & 0.656 & 61.47 & 62.31 \\
+pred.\ middle) & FO rank & 44.35 $\pm$ 0.52 & 25.99 $\pm$ 2.43 & 0.682 & \textbf{49.32} & \textbf{47.75} \\
+ & $\mathrm{BI}_{\text{med}}$+FO ($\delta{=}5\%$) & \textbf{44.55 $\pm$ 0.68} & \textbf{32.07 $\pm$ 4.46} & \textbf{0.748} & 52.71 & 50.88 \\
+\midrule
+Qwen2.5-7B-Instruct & OWL \citep{yin2024owl} & 43.73 $\pm$ 0.35 & \textbf{30.39 $\pm$ 0.25} & 0.693 & 50.76 & 49.29 \\
+($\mathrm{BI}_{\text{med}}=0.96\times$, & OWL+abs \citep{jing2026absorption} & 43.92 $\pm$ 0.30 & 29.80 $\pm$ 0.20 & \textbf{0.704} & 51.22 & 49.70 \\
+pred.\ late) & FO rank & \textbf{44.21 $\pm$ 0.18} & 23.58 $\pm$ 0.00 & 0.635 & 39.39 & 40.45 \\
+ & $\mathrm{BI}_{\text{med}}$+FO ($\delta{=}5\%$) & 44.18 $\pm$ 0.14 & 23.46 $\pm$ 0.04 & 0.589 & \textbf{38.79} & \textbf{40.11} \\
+\midrule
+Gemma-2-9B$^{\dagger}$ & OWL \citep{yin2024owl} & 40.48 $\pm$ 1.10 & 23.30 $\pm$ 0.19 & 0.546 & 2826.96 & 1507.46 \\
+($\mathrm{BI}_{\text{med}}=1.61\times$, & OWL+abs \citep{jing2026absorption} & 40.45 $\pm$ 0.83 & \textbf{23.60 $\pm$ 0.23} & 0.550 & 2423.08 & 1421.17 \\
+pred.\ middle) & FO rank & 41.36 $\pm$ 0.17 & 23.46 $\pm$ 0.32 & 0.536 & \textbf{1265.65} & 726.86 \\
+ & $\mathrm{BI}_{\text{med}}$+FO ($\delta{=}5\%$) & \textbf{41.69 $\pm$ 0.64} & 23.44 $\pm$ 0.19 & \textbf{0.570} & 1321.18 & \textbf{720.30} \\
+\midrule
+5-model mean ($n{=}15$) & OWL / OWL+abs & 42.82 / 43.00 & 26.89 / \textbf{27.51} & 0.639 / 0.651 & 50.90 / 50.80$^{\ddagger}$ & 51.72 / 51.15$^{\ddagger}$ \\
+ & FO rank / $\mathrm{BI}_{\text{med}}$+FO & 43.47 / \textbf{43.96} & 24.12 / 26.44 & 0.621 / \textbf{0.656} & \textbf{41.75} / 42.44$^{\ddagger}$ & \textbf{41.93} / 42.96$^{\ddagger}$ \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+\begin{table}[t]
+\caption{Full 60\% WANDA non-uniform pruning results without task data across five families and three calibration seeds ($n = 15$, bf16, C4-selected spread and $\beta$). $\mathrm{BI}_{\text{med}}$+FO achieves the highest MMLU and BoolQ ROC-AUC on Llama, Mistral and Qwen3, whereas overall Mean-7 trails OWL ($-1.63$ pp) because four donor layers on 28-layer Qwen2.5 push layer~5 to 84.3\% sparsity and chunking without \texttt{<bos>} destabilises Gemma-2-9B ($^{\dagger}$). $^{\ddagger}$Geometric-mean perplexities across the four standard-BOS models ($n = 12$).}
+\label{tab:app_pathc1_w60}
+\begin{center}
+\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llccccc}
+\toprule
+Model & Method & Mean-7 (\%, mean $\pm$ SD) & MMLU (\%, mean $\pm$ SD) & BoolQ AUC & WT PPL (gmean) & C4 PPL (gmean) \\
+\midrule
+Llama-3.1-8B & OWL \citep{yin2024owl} & 54.61 $\pm$ 0.37 & 44.77 $\pm$ 0.44 & 0.863 & 17.18 & 20.00 \\
+(pred.\ middle) & OWL+abs \citep{jing2026absorption} & \textbf{54.67 $\pm$ 0.32} & 45.24 $\pm$ 1.14 & 0.861 & 17.31 & 20.11 \\
+ & FO rank & 53.80 $\pm$ 0.23 & 41.01 $\pm$ 1.29 & 0.864 & \textbf{15.53} & \textbf{18.66} \\
+ & $\mathrm{BI}_{\text{med}}$+FO ($\delta{=}5\%$) & 54.12 $\pm$ 0.20 & \textbf{46.99 $\pm$ 1.19} & \textbf{0.870} & 15.88 & 18.98 \\
+\midrule
+Mistral-7B-v0.3 & OWL \citep{yin2024owl} & 56.70 $\pm$ 0.55 & 45.50 $\pm$ 0.72 & 0.875 & 10.17 & 12.65 \\
+(pred.\ middle) & OWL+abs \citep{jing2026absorption} & 56.51 $\pm$ 0.27 & 46.36 $\pm$ 0.73 & 0.877 & 10.14 & 12.61 \\
+ & FO rank & 56.95 $\pm$ 0.43 & 43.98 $\pm$ 0.57 & 0.863 & \textbf{9.53} & \textbf{12.13} \\
+ & $\mathrm{BI}_{\text{med}}$+FO ($\delta{=}5\%$) & \textbf{56.96 $\pm$ 0.07} & \textbf{46.67 $\pm$ 0.96} & \textbf{0.881} & 10.11 & 12.50 \\
+\midrule
+Qwen3-8B & OWL \citep{yin2024owl} & \textbf{61.31 $\pm$ 0.21} & 58.15 $\pm$ 0.81 & 0.887 & 16.30 & 20.57 \\
+(pred.\ middle) & OWL+abs \citep{jing2026absorption} & 61.16 $\pm$ 0.41 & 59.46 $\pm$ 0.69 & 0.890 & 16.20 & 20.45 \\
+ & FO rank & 61.30 $\pm$ 0.39 & 60.91 $\pm$ 0.21 & 0.895 & \textbf{15.49} & \textbf{19.73} \\
+ & $\mathrm{BI}_{\text{med}}$+FO ($\delta{=}5\%$) & 60.46 $\pm$ 0.17 & \textbf{63.65 $\pm$ 0.37} & \textbf{0.904} & 16.27 & 20.32 \\
+\midrule
+Qwen2.5-7B-Instruct & OWL \citep{yin2024owl} & 63.29 $\pm$ 0.08 & \textbf{56.68 $\pm$ 0.58} & \textbf{0.904} & 13.80 & 17.53 \\
+(pred.\ late, 4 donors) & OWL+abs \citep{jing2026absorption} & \textbf{63.38 $\pm$ 0.12} & 56.63 $\pm$ 0.64 & \textbf{0.904} & 13.83 & 17.55 \\
+ & FO rank & 62.95 $\pm$ 0.41 & 53.17 $\pm$ 0.15 & 0.887 & \textbf{12.69} & \textbf{16.58} \\
+ & $\mathrm{BI}_{\text{med}}$+FO ($\delta{=}5\%$) & 60.65 $\pm$ 0.50 & 45.61 $\pm$ 0.98 & 0.866 & 13.74 & 17.88 \\
+\midrule
+Gemma-2-9B$^{\dagger}$ & OWL \citep{yin2024owl} & 55.58 $\pm$ 0.49 & 38.39 $\pm$ 1.43 & 0.787 & 953.43 & 663.45 \\
+(pred.\ middle, no \texttt{<bos>}) & OWL+abs \citep{jing2026absorption} & \textbf{56.24 $\pm$ 0.89} & \textbf{39.25 $\pm$ 3.33} & \textbf{0.792} & 888.26 & 615.64 \\
+ & FO rank & 49.92 $\pm$ 1.51 & 30.69 $\pm$ 5.25 & 0.654 & \textbf{594.61} & \textbf{399.90} \\
+ & $\mathrm{BI}_{\text{med}}$+FO ($\delta{=}5\%$) & 51.18 $\pm$ 1.65 & 32.70 $\pm$ 9.12 & 0.711 & 708.01 & 450.38 \\
+\midrule
+5-model mean ($n{=}15$) & OWL / OWL+abs & 58.30 / \textbf{58.39} & 48.70 / \textbf{49.39} & 0.863 / \textbf{0.865} & 14.08 / 14.09$^{\ddagger}$ & 17.38 / 17.37$^{\ddagger}$ \\
+ & FO rank / $\mathrm{BI}_{\text{med}}$+FO & 56.98 / 56.67 & 45.95 / 47.13 & 0.833 / 0.846 & \textbf{13.06} / 13.76$^{\ddagger}$ & \textbf{16.50} / 17.13$^{\ddagger}$ \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+\section{Mixed-precision GPTQ allocation in detail}
+\label{app:gptq}
+
+Table~\ref{tab:app_gptq} reports the exact 4-bit block assignments, average bit-widths, seven-task zero-shot accuracies, 1,425-item stratified MMLU accuracies and WikiText-2 and C4 perplexities for the three-model matched-bit 3/4-bit GPTQ evaluation summarised in Section~\ref{sec:zerotask}. All mixed-precision arms use sequential asymmetric GPTQ (group size 128, 128 C4 calibration windows of 2,048 tokens) in bf16 on an NVIDIA A100 or H100 GPU, with zero task data used during layer selection.
+
+On Llama-3.1-8B ($\mathrm{BI}_{\text{med}} = 2.54\times$, middle band 7--18), 3-bit first-order sensitivity concentrates in blocks~1 (0.816 nats) and~0 (0.307 nats), while dense OWL omits block~1 (outlier ratio 0.0119 vs.\ 0.0151--0.0186 across blocks~2--11), raising WikiText-2 perplexity to 40.95. Protecting blocks~0 and~1 removes this collapse across all four remaining arms (WikiText-2 perplexity 8.56--8.88, seven-task accuracy 64.93--65.78\%), with $\mathrm{BI}_{\text{med}}$+FO ($a{=}2$) achieving the highest MMLU (59.86\%) and WinoGrande (72.61\%). On Qwen2.5-7B-Instruct ($\mathrm{BI}_{\text{med}} = 0.97\times$, late band 17--27), the four largest 3-bit first-order scores already lie in blocks~24--27, so both $a=2$ and $a=4$ select the exact late band (blocks~17--27). This pure-late allocation achieves the highest seven-task accuracy (70.09\%, including 80.01\% on ARC-Easy and 54.18\% on ARC-Challenge) and matches unconstrained first-order allocation in perplexity (8.05 vs.\ 8.04 WikiText-2, 11.14 vs.\ 11.14 C4). Conversely, unconstrained first-order allocation places two blocks (9 and 10) inside the middle band and leads MMLU (71.65\% vs.\ 69.40\%), directly paralleling the Section~\ref{sec:bandpred} pruning dissociation between late continuation tasks and middle discrete classification tasks. On Mistral-7B-v0.3 ($\mathrm{BI}_{\text{med}} = 2.17\times$, middle band 7--18), $\mathrm{BI}_{\text{med}}$+FO ($a{=}4$) reaches the highest seven-task accuracy (67.61\%, ahead of OWL top-$K$ at 67.12\%, FO top-$K$ at 66.57\%, early top-$K$ at 66.35\% and uniform 3-bit at 64.87\%) and the lowest WikiText-2 perplexity (5.76). Because block~0 does not rank among Mistral's top-4 first-order blocks, however, FO top-$K$ and both $\mathrm{BI}_{\text{med}}$+FO variants quantise block~0 to 3-bit, losing roughly 18--19 percentage points on 0-shot MMLU relative to OWL top-$K$ (57.54\%) and early top-$K$ (59.16\%).
+
+\begin{table}[t]
+\caption{Full matched-bit 3/4-bit asymmetric GPTQ results across three families (zero task data, group size 128, bf16). Mean-7 is mean zero-shot accuracy across seven tasks, and MMLU covers 1,425 stratified zero-shot questions (25 per subject). Bold marks the best mixed-precision method in each column per model.}
+\label{tab:app_gptq}
+\begin{center}
+\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lllccccc}
+\toprule
+Model & Method & 4-bit blocks & Avg bits & Mean-7 (\%) & MMLU (\%) & WT PPL & C4 PPL \\
+\midrule
+Llama-3.1-8B & Uniform 3-bit & none & 3.000 & 60.00 & 46.18 & 26.57 & 21.36 \\
+($L=32$, $\mathrm{BI}_{\text{med}}=2.54\times$) & OWL top-$K$ & 0, 2--11, 13 & 3.375 & 61.59 & 56.42 & 40.95 & 20.26 \\
+ & Early top-$K$ & 0--11 & 3.375 & \textbf{65.78} & 59.30 & 8.88 & 11.02 \\
+ & FO top-$K$ & 0, 1, 3--7, 17, 19, 20, 24, 31 & 3.375 & 65.21 & 58.60 & \textbf{8.56} & \textbf{10.68} \\
+ & $\mathrm{BI}_{\text{med}}$+FO ($a{=}2$) & 0, 1, 7--10, 13--18 & 3.375 & 64.93 & \textbf{59.86} & 8.84 & 10.87 \\
+ & $\mathrm{BI}_{\text{med}}$+FO ($a{=}4$) & 0, 1, 4, 7--9, 14--18, 31 & 3.375 & 65.20 & 56.63 & 8.61 & \textbf{10.68} \\
+\midrule
+Qwen2.5-7B-Instruct & Uniform 3-bit & none & 3.000 & 68.56 & 68.14 & 8.80 & 11.88 \\
+($L=28$, $\mathrm{BI}_{\text{med}}=0.97\times$) & OWL top-$K$ & 0--6, 14, 15, 19, 27 & 3.393 & 69.30 & 70.81 & 8.45 & 11.46 \\
+ & Early top-$K$ & 0--10 & 3.393 & 69.28 & 71.02 & 8.61 & 11.65 \\
+ & FO top-$K$ & 9, 10, 19--27 & 3.393 & 69.48 & \textbf{71.65} & \textbf{8.04} & \textbf{11.14} \\
+ & $\mathrm{BI}_{\text{med}}$+FO ($a{=}2$) & 17--27 & 3.393 & \textbf{70.09} & 69.40 & 8.05 & \textbf{11.14} \\
+ & $\mathrm{BI}_{\text{med}}$+FO ($a{=}4$) & 17--27 & 3.393 & \textbf{70.09} & 69.40 & 8.05 & \textbf{11.14} \\
+\midrule
+Mistral-7B-v0.3 & Uniform 3-bit & none & 3.000 & 64.87 & 34.81 & 6.13 & 8.71 \\
+($L=32$, $\mathrm{BI}_{\text{med}}=2.17\times$) & OWL top-$K$ & 0--2, 4, 5, 9--15 & 3.375 & 67.12 & 57.54 & 5.85 & 8.32 \\
+ & Early top-$K$ & 0--11 & 3.375 & 66.35 & \textbf{59.16} & 5.86 & 8.34 \\
+ & FO top-$K$ & 1, 2, 4--7, 15, 18, 20, 26, 30, 31 & 3.375 & 66.57 & 38.04 & 5.79 & \textbf{8.27} \\
+ & $\mathrm{BI}_{\text{med}}$+FO ($a{=}2$) & 1, 7--10, 12, 14--18, 30 & 3.375 & 66.90 & 39.51 & 5.79 & 8.30 \\
+ & $\mathrm{BI}_{\text{med}}$+FO ($a{=}4$) & 1, 4, 7, 8, 10, 12, 15--18, 30, 31 & 3.375 & \textbf{67.61} & 39.93 & \textbf{5.76} & \textbf{8.27} \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+\section{Structured FFN width pruning and H100 latency in detail}
+\label{app:structured}
+
+Table~\ref{tab:app_struct_lat} reports exact weight memory, prefill throughput ($T = 2048$, $B \in \{1, 8\}$) and CUDA-graph KV-cached decode throughput (\texttt{StaticCache} with \texttt{torch.compile} in reduce-overhead mode, prompt 256, 128 generated tokens, $B \in \{1, 8, 32\}$) on an NVIDIA H100 80GB HBM3 GPU. Rounding every layer's kept FFN width to a multiple of 128 eliminates heterogeneous cuBLAS tile overhead: heterogeneous 40\% profiles match or slightly outperform uniform 40\% profiles across all batch sizes on both Llama-3.1-8B and Qwen2.5-7B-Instruct. At $B = 32$ decode, KV-cache memory bandwidth occupies a larger share of step time than at $B = 1$, reducing FFN-only decode speedups from $1.256\times$ / $1.376\times$ ($B = 1$) to $1.137\times$ / $1.165\times$ ($B = 32$).
+
+Table~\ref{tab:app_struct_s0} gives the full structured-width pilot without LoRA or bias compensation at 25\% and 40\% FFN pruning using Wanda-group channel ranking ($|W| \cdot \mathrm{RMS}(X)$). Unnormalised global Taylor scores underperform uniform pruning in all four settings because raw Taylor magnitudes vary strongly across depth. Across all four settings, $\mathrm{BI}_{\text{med}}$+FO beats uniform pruning by $+2.30$ pp on average, ties OWL-width on Llama ($-0.76$ pp at 25\% due mainly to a $-3.61$ pp swing on 277-item RTE, and $+0.44$ pp at 40\%, with higher MMLU and lower perplexity at both ratios) and beats OWL-width on Qwen ($+1.24$ pp at 25\% and $+2.69$ pp at 40\%). On Llama, OWL-width, FO-rank and $\mathrm{BI}_{\text{med}}$+FO all select the upper spread grid boundary (0.20) with C4 validation NLL still declining.
+
+Table~\ref{tab:app_struct_seeds} gives the per-seed paired results underlying main Table~\ref{tab:structured}, including full 14,042-question MMLU on seeds 1 and 2 (main Table~\ref{tab:evopress_ridge} reports the ridge-reconstruction and EvoPress controls). In the EvoPress control, search reduces 64K-token C4 KL divergence from 0.742 to 0.642 nats on Llama and from 0.534 to 0.442 nats on Qwen, keeping fractions 0.719/0.636/0.502 across early/middle/late bands on Llama vs.\ 0.507/0.580/0.670 on Qwen. To verify consistency between fp16 and bf16 hardware pipelines, we reran two 40\% structured configurations (no reconstruction and layer-wise ridge on the $\mathrm{BI}_{\text{med}}$+FO widths) in fp16 on a Kaggle T4 GPU. Both matched the H100 bf16 Mean-7 values within 0.7 pp: 58.00\% and 56.96\% against 58.19\% and 56.52\% on Llama-3.1-8B, and 60.95\% and 60.51\% against 60.26\% and 60.30\% on Qwen2.5-7B-Instruct.
+
+\begin{table}[t]
+\caption{Measured NVIDIA H100 80GB HBM3 prefill ($T = 2048$) and CUDA-graph KV-cached decode (\texttt{StaticCache} with \texttt{torch.compile} in reduce-overhead mode, prompt 256, 128 generated tokens) speedups relative to the dense bf16 model. Hetero profiles use exact 128-aligned per-layer widths matching the global channel count of the uniform profiles.}
+\label{tab:app_struct_lat}
+\begin{center}
+\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llcccccc}
+\toprule
+Model & Profile (128-Aligned) & Weight VRAM & Prefill $B{=}1$ & Prefill $B{=}8$ & CG-Decode $B{=}1$ & CG-Decode $B{=}8$ & CG-Decode $B{=}32$ \\
+\midrule
+Llama-3.1-8B & Dense (bf16) & 16.06 GB (1.000$\times$) & 28.2k tok/s (1.00$\times$) & 29.8k tok/s (1.00$\times$) & 136.5 tok/s (1.00$\times$) & 930 tok/s (1.00$\times$) & 2340 tok/s (1.00$\times$) \\
+ & Uniform 25\% & 0.825$\times$ ($-17.5\%$) & 1.132$\times$ & 1.151$\times$ & 1.148$\times$ & 1.123$\times$ & 1.076$\times$ \\
+ & Hetero 25\% & 0.825$\times$ ($-17.5\%$) & 1.130$\times$ & 1.148$\times$ & 1.140$\times$ & 1.120$\times$ & 1.080$\times$ \\
+ & Uniform 40\% & 0.719$\times$ ($-28.1\%$) & 1.230$\times$ & 1.267$\times$ & 1.242$\times$ & 1.177$\times$ & 1.133$\times$ \\
+ & Hetero 40\% & 0.719$\times$ ($-28.1\%$) & \textbf{1.236$\times$} & \textbf{1.271$\times$} & \textbf{1.256$\times$} & \textbf{1.210$\times$} & \textbf{1.137$\times$} \\
+\midrule
+Qwen2.5-7B-Instruct & Dense (bf16) & 15.23 GB (1.000$\times$) & 31.5k tok/s (1.00$\times$) & 33.0k tok/s (1.00$\times$) & 136.7 tok/s (1.00$\times$) & 983 tok/s (1.00$\times$) & 2735 tok/s (1.00$\times$) \\
+ & Uniform 25\% & 0.813$\times$ ($-18.7\%$) & 1.151$\times$ & 1.176$\times$ & 1.227$\times$ & 1.193$\times$ & 1.097$\times$ \\
+ & Hetero 25\% & 0.813$\times$ ($-18.7\%$) & 1.157$\times$ & 1.176$\times$ & 1.204$\times$ & 1.165$\times$ & 1.088$\times$ \\
+ & Uniform 40\% & 0.700$\times$ ($-30.0\%$) & 1.285$\times$ & \textbf{1.319$\times$} & 1.365$\times$ & 1.294$\times$ & \textbf{1.170$\times$} \\
+ & Hetero 40\% & 0.700$\times$ ($-30.0\%$) & \textbf{1.285$\times$} & 1.316$\times$ & \textbf{1.376$\times$} & \textbf{1.309$\times$} & 1.165$\times$ \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+\begin{table}[t]
+\caption{Zero-bias, zero-LoRA structured FFN width pruning at 25\% and 40\% global FFN pruning (bf16, H100, exact 128-aligned channels, Wanda-group channel ranking). Spread is selected on held-out C4 NLL over $\{0.05, 0.10, 0.15, 0.20\}$, and $\mathrm{BI}_{\text{med}}$+FO uses $\delta = 8\%$ at 25\% pruning and $\delta = 10\%$ at 40\% pruning.}
+\label{tab:app_struct_s0}
+\begin{center}
+\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llcccccccc}
+\toprule
+ & & \multicolumn{4}{c}{25\% FFN Pruned (Zero Bias, Zero LoRA)} & \multicolumn{4}{c}{40\% FFN Pruned (Zero Bias, Zero LoRA)} \\
+\cmidrule(lr){3-6}\cmidrule(lr){7-10}
+Model & Method & Spread & Mean-7 (\%) & MMLU (\%) & WT PPL & Spread & Mean-7 (\%) & MMLU (\%) & WT PPL \\
+\midrule
+Llama-3.1-8B & Uniform Wanda-sp & ref. & 61.18 & 47.58 & 10.60 & ref. & 53.84 & 33.54 & 18.01 \\
+ & Global Taylor (unnorm.) & n/a & 58.29 & 32.21 & 12.27 & n/a & 49.17 & 25.75 & 26.74 \\
+ & OWL-width & 0.20 & \textbf{63.57} & 56.35 & 9.72 & 0.20 & 57.27 & 40.49 & 15.18 \\
+ & FO-rank width & 0.20 & 61.15 & 51.23 & \textbf{9.42} & 0.20 & 55.97 & 38.81 & \textbf{14.08} \\
+ & $\mathrm{BI}_{\text{med}}$+FO width & 0.20 & 62.82 & \textbf{57.89} & 9.43 & 0.20 & \textbf{57.71} & \textbf{43.02} & 14.45 \\
+\midrule
+Qwen2.5-7B-Instruct & Uniform Wanda-sp & ref. & 66.19 & 59.44 & 10.78 & ref. & 56.93 & 38.39 & 15.68 \\
+ & Global Taylor (unnorm.) & n/a & 65.61 & 59.09 & 11.23 & n/a & 55.97 & \textbf{43.72} & 18.38 \\
+ & OWL-width & 0.05 & 66.21 & 60.14 & 10.94 & 0.05 & 56.80 & 33.33 & 15.94 \\
+ & FO-rank width & 0.20 & 66.68 & \textbf{60.56} & 9.51 & 0.20 & \textbf{59.52} & 27.16 & \textbf{13.76} \\
+ & $\mathrm{BI}_{\text{med}}$+FO width & 0.20 & \textbf{67.45} & 57.26 & \textbf{9.50} & 0.15 & 59.49 & 35.58 & 13.98 \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+\begin{table}[t]
+\caption{Per-seed paired 40\% structured FFN pruning + FLAP Eq.~4 bias + 450-step Alpaca LoRA across seeds 0, 1 and 2 (OWL-width vs.\ $\mathrm{BI}_{\text{med}}$+FO, 6/6 paired wins pre- and post-LoRA).}
+\label{tab:app_struct_seeds}
+\begin{center}
+\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llccccccc}
+\toprule
+Model & Seed & Pre-LoRA M7 (\%) & Post-LoRA M7 (\%) & Paired Post $\Delta$ (pp) & Post MMLU-1425 (\%) & Post MMLU-14k (\%) & Post BoolQ AUC & Post WT PPL \\
+\midrule
+Llama-3.1-8B & 0 (OWL / BI+FO) & 56.06 / 57.20 & 61.78 / \textbf{63.21} & $+1.43$ & 46.74 / 47.65 & n/a & 0.850 / 0.869 & 12.13 / 12.09 \\
+Llama-3.1-8B & 1 (OWL / BI+FO) & 55.66 / 57.00 & 63.29 / \textbf{63.57} & $+0.28$ & 46.53 / 46.04 & 45.25 / 44.61 & 0.856 / 0.867 & 12.57 / 12.62 \\
+Llama-3.1-8B & 2 (OWL / BI+FO) & 54.40 / 56.04 & 62.26 / \textbf{63.76} & $+1.50$ & 46.81 / 46.18 & 45.01 / 43.73 & 0.873 / 0.873 & 12.77 / 12.65 \\
+Qwen2.5-7B-Inst. & 0 (OWL / BI+FO) & 55.77 / 59.43 & 60.60 / \textbf{62.03} & $+1.43$ & 49.89 / 48.35 & n/a & 0.844 / 0.858 & 12.58 / 11.57 \\
+Qwen2.5-7B-Inst. & 1 (OWL / BI+FO) & 55.76 / 58.09 & 59.12 / \textbf{61.75} & $+2.64$ & 47.86 / 50.25 & 45.01 / 47.65 & 0.837 / 0.856 & 13.21 / 12.32 \\
+Qwen2.5-7B-Inst. & 2 (OWL / BI+FO) & 56.37 / 58.18 & 59.70 / \textbf{62.86} & $+3.16$ & 54.39 / 50.04 & 52.48 / 49.52 & 0.878 / 0.868 & 13.15 / 12.11 \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+\section{Extended comparison with layerwise and structured pruners}
+\label{app:baselines}
+
+Table~\ref{tab:app_baselines} extends main Table~\ref{tab:primitives} across twelve published layerwise and structured pruners on layer signal, allocation objective, use of task data, weight reconstruction and direct empirical coverage. Because EvoPress searches widths globally to minimise output KL divergence on calibration text, it acts as the loss-optimal limit of the language-modelling allocator family for testing our thesis.
+
+\begin{table}[t]
+\caption{Extended comparison of twelve layerwise and structured compression methods on layer signal, allocation objective, use of task data, local weight reconstruction and direct empirical coverage in this study.}
+\label{tab:app_baselines}
+\begin{center}
+\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llllcc}
+\toprule
+Method & Layerwise signal & Allocation objective & Task data & Weight recon. & Tested here \\
+\midrule
+OWL \citep{yin2024owl} & Activation outlier ratio & Linear map, C4 spread & No & No & Yes \\
+OWL+abs \citep{jing2026absorption} & Outlier ratio + perturbation absorption & Additive shift, C4 $\beta$ & No & No & Yes \\
+AlphaPruning \citep{lu2024alphapruning} & Weight spectral exponent ($\alpha$) & Power-law map, C4 $\tau$ & No & No & Yes \\
+FLAP \citep{an2024flap} & Activation fluctuation variance & Global channel threshold & No & Mean bias & Yes \\
+EvoPress \citep{sieberling2025evopress} & Direct output KL divergence & $(1{+}\lambda)$ evolutionary search & No & Optional & Yes \\
+SlimGPT \citep{ling2024slimgpt} & Layerwise Hessian error & Uniform or heuristic widths & No & OBS update & No \\
+OSSCAR \citep{meng2024osscar} & Local quadratic layer error & Combinatorial local solve & No & Local update & No \\
+MRP \citep{gao2025mrp} & Iterative non-outlier redundancy & Equalise layer redundancy & No & No & No \\
+DLP \citep{chen2025dlp} & Activation and weight redundancy & Dynamic layerwise budget & No & No & No \\
+T\'{y}r-the-Pruner \citep{li2025tyr} & Global structured error proxy & Global sparsity distribution & No & Local recon. & No \\
+DarwinLM \citep{tang2026darwinlm} & Short post-pruning training loss & Evolutionary width search & No & Multi-step train & No \\
+$\mathrm{BI}_{\text{med}}$+FO (ours) & Dense $\mathrm{BI}_{\text{med}}$ + first-order rank & C4 spread + fixed band $\delta$ & No & Compatible & Yes \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+\section{Artifacts, licences, hardware and statistical protocol}
+\label{app:repro}
+
+Table~\ref{tab:app_models} lists all sixteen models in the main and cross-family studies (plus the 12--14B and LLaMA validation controls) with Hugging Face identifiers, depth, parameter counts, licences, hardware and numeric precision. All models and datasets are used strictly for academic research under their published licences.
+
+\begin{table}[t]
+\caption{All sixteen models in the core and cross-family studies with Hugging Face identifiers, layer counts, parameter counts, published licences, hardware platforms and numeric precision. Scale and validation controls additionally use LLaMA-7B, LLaMA-2-7B, Llama-2-13B (Llama Community License) and Qwen2.5-14B (Apache-2.0).}
+\label{tab:app_models}
+\begin{center}
+\small
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llcccll}
+\toprule
+Model & Hugging Face identifier & $L$ & Params & Licence & Hardware & Dtype \\
+\midrule
+Llama-3.1-8B & \texttt{unsloth/Meta-Llama-3.1-8B} & 32 & 8.0B & Llama 3.1 Community & H100 / Colab L4 & bf16 \\
+Mistral-7B-v0.3 & \texttt{unsloth/mistral-7b-v0.3} & 32 & 7.2B & Apache-2.0 & H100 / Colab L4 & bf16 \\
+Qwen2.5-7B-Instruct & \texttt{Qwen/Qwen2.5-7B-Instruct} & 28 & 7.6B & Apache-2.0 & H100 / Colab L4 & bf16 \\
+Qwen2.5-7B (base) & \texttt{Qwen/Qwen2.5-7B} & 28 & 7.6B & Apache-2.0 & H100 / Colab L4 & bf16 \\
+Yi-1.5-6B-Chat & \texttt{01-ai/Yi-1.5-6B-Chat} & 32 & 6.1B & Apache-2.0 & H100 / Colab L4 & bf16 \\
+OLMo-2-1124-7B & \texttt{allenai/OLMo-2-1124-7B} & 32 & 7.3B & Apache-2.0 & A100 & bf16 \\
+Qwen3-8B & \texttt{Qwen/Qwen3-8B} & 36 & 8.2B & Apache-2.0 & A100 / H100 & bf16 \\
+Gemma-2-9B & \texttt{unsloth/gemma-2-9b} & 42 & 9.2B & Gemma Terms of Use & A100 / H100 & bf16 \\
+Phi-3.5-mini-instruct & \texttt{microsoft/Phi-3.5-mini-instruct} & 32 & 3.8B & MIT & A100 & bf16 \\
+Falcon3-7B-Base & \texttt{tiiuae/Falcon3-7B-Base} & 28 & 7.5B & TII Falcon License & A100 & bf16 \\
+Gemma-7B & \texttt{unsloth/gemma-7b} & 28 & 8.5B & Gemma Terms of Use & Modal H100 & bf16 \\
+Gemma-2-2B & \texttt{unsloth/gemma-2-2b} & 26 & 2.6B & Gemma Terms of Use & Modal H100 & bf16 \\
+OLMo-1-7B & \texttt{allenai/OLMo-7B-0724-hf} & 32 & 6.9B & Apache-2.0 & Kaggle T4 & fp16 \\
+Llama-3.2-3B & \texttt{unsloth/Llama-3.2-3B} & 28 & 3.2B & Llama 3.2 Community & Kaggle T4 & fp16 \\
+Mistral-NeMo-12B & \texttt{unsloth/Mistral-Nemo-Base-2407} & 40 & 12.2B & Apache-2.0 & Kaggle T4 & fp16 \\
+SmolLM2-1.7B & \texttt{HuggingFaceTB/SmolLM2-1.7B} & 24 & 1.7B & Apache-2.0 & Kaggle T4 & fp16 \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+\subsection*{Datasets, item counts and licences}
+Calibration and perplexity use C4 (ODC-BY, 128 windows of 2,048 tokens for pruning calibration, 16 windows of 512 tokens for $\mathrm{BI}_{\text{med}}$, and held-out validation splits) and WikiText-2 (CC BY-SA, 128 sequences of 512 tokens). LoRA recovery uses cleaned Alpaca (CC BY-NC 4.0, 450 steps, $\sim$7.37M packed tokens, $r = 16$, $\alpha = 32$). Zero-shot Mean-7 evaluates English validation/test splits via \texttt{lm-eval}: BoolQ (3,270 items, CC BY-SA 3.0), RTE (277 items), HellaSwag (10,042 items, MIT), WinoGrande (1,267 items, Apache-2.0), ARC-Easy (2,376 items, CC BY-SA 4.0), ARC-Challenge (1,172 items, CC BY-SA 4.0) and OpenBookQA (500 items, Apache-2.0). Additional evaluations use MMLU (MIT, 1,425 stratified items at 25 per subject, plus full 14,042 items in structured seeds 1--2, ridge and EvoPress). Held-out band localisation uses 512 questions drawn equally from the training splits of CommonsenseQA (MIT), SciQ (CC BY-NC 3.0), QASC (Apache-2.0) and RACE (non-commercial research), all outside the evaluation set.
+
+\subsection*{Software and compute}
+Core modal and H100/A100 experiments run on \texttt{torch==2.5.1}, \texttt{transformers==4.51.3}, \texttt{accelerate==1.6.0}, \texttt{peft==0.14.0}, \texttt{datasets==3.5.0} and \texttt{lm\_eval==0.4.8}. Total recorded GPU usage across all diagnostics, allocations, cross-family confirmations, structured runs and ablations is approximately 242 GPU-hours (111 H100 hours, 9 L4 hours, 1 A100 hour and 121 T4 hours).
+
+\subsection*{Statistical protocol}
+Multi-seed allocation comparisons pair methods on identical calibration seeds (seeds 0, 1 and 2) and report mean $\pm$ SD across seeds, paired standard error (SE), two-sided paired $t$-tests, exact sign tests and 95\% confidence intervals. Selective precision at $\mathrm{BI}_{\text{med}} \ge 1.5$ (9/9) is descriptive, because seven of the nine models informed the threshold. Band calls use exact two-sided McNemar tests on paired per-question correctness (512 questions) where per-question results were stored. Single-seed accuracy on $n$ items carries binomial standard error $\sqrt{p(1-p)/n}$ (about 2.2 pp on 512 items near 50\%). Measured calibration-seed standard deviations at 40\% structured pruning span 0.4--2.4 pp on Mean-7 (and 0.28--0.87 pp on the paired OWL vs.\ $\mathrm{BI}_{\text{med}}$+FO runs) and reach 3.30--3.34 pp on MMLU, which is why single-seed MMLU contrasts are treated as unconfirmed.
+
+\end{document}
