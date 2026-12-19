@@ -18,11 +18,10 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fig_pathb import load_b2_models
 from fig_style import (
-    GRID, INK, INK2, NAVY, PLUM, POS_BG, SLATE_CLOUD, SPINE, TEAL, VERMILION,
-    apply_style, style_axes,
+    FIG_W, GRID, INK, INK2, NAVY, PLUM, POS_BG, SLATE_CLOUD, SPINE, TEAL, VERMILION,
+    apply_body_style, apply_style, style_axes,
 )
 
-apply_style(base_font=7.8)
 
 
 def load_panel_a():
@@ -65,162 +64,114 @@ def load_panel_b():
     return models, res
 
 
+def load_panel_b_pooled():
+    """Pooled conversion rate (pp of accuracy per nat of task loss) per band over Llama, Mistral and Yi."""
+    keys = ["llama", "mistral", "yi"]
+    bands = ["single", "early", "mid", "late"]
+    num = {g: 0.0 for g in bands}
+    den = {g: 0.0 for g in bands}
+    per = {k: {} for k in keys}
+    for k in keys:
+        xs = {g: 0.0 for g in bands}
+        ys = {g: 0.0 for g in bands}
+        for p in sorted(glob.glob(f"restoration/phase_b/interact/{k}_*_joint.json")):
+            r = json.load(open(p))
+            b, S, J = r["base"], r["singles"], r["joint"]
+            for g in bands:
+                if g == "single":
+                    dx = sum(b["task_loss"] - v["task_loss"] for v in S.values())
+                    dy = sum(100 * (v["task_acc"] - b["task_acc"]) for v in S.values())
+                else:
+                    dx = b["task_loss"] - J[g]["task_loss"]
+                    dy = 100 * (J[g]["task_acc"] - b["task_acc"])
+                xs[g] += dx
+                ys[g] += dy
+        for g in bands:
+            num[g] += ys[g]
+            den[g] += xs[g]
+            per[k][g] = ys[g] / xs[g]
+    return {g: num[g] / den[g] for g in bands}, per
+
+
 def main():
+    apply_body_style(11.0)
     fig, (ax1, ax2, ax3) = plt.subplots(
-        1, 3, figsize=(7.6, 2.38), gridspec_kw={"width_ratios": [1.18, 0.96, 1.18]}
+        1, 3, figsize=(FIG_W, 2.1), gridspec_kw={"width_ratios": [1.2, 0.9, 1.15]}
     )
 
-    # ================= Panel (a): PPL vs Accuracy (40% FFN one-shot) =================
+    # ---------- (a) perplexity against accuracy, 40% structured FFN pruning, one-shot ----------
+    from matplotlib.lines import Line2D
     pa = load_panel_a()
-    method_styles = {
-        "Uniform":  ("o", 34, False),
-        "OWL":      ("s", 36, False),
-        "FO-rank":  ("^", 38, False),
-        "EvoPress": ("D", 44, True),
-        "BI+FO":    ("*", 92, True),
-    }
-    model_cols = {"llama": NAVY, "qwen": VERMILION}
-    leader = dict(arrowstyle="-", color="#A5ACB8", lw=0.55, shrinkA=1.2, shrinkB=3.2)
-
-    # Subtle curve connecting Uniform -> OWL -> BI+FO -> EvoPress per model to show the trade-off
-    for mkey, col in model_cols.items():
-        pts = pa[mkey]
-        # Light dashed guide from BI+FO to EvoPress highlighting lower PPL yet lower acc
-        bx, by = pts["BI+FO"]
-        ex, ey = pts["EvoPress"]
-        ax1.annotate(
-            "",
-            xy=(ex, ey + 0.14), xytext=(bx, by - 0.14),
-            arrowprops=dict(arrowstyle="->,head_width=0.14,head_length=0.20", color=col, lw=0.85, ls="--", alpha=0.55),
-            zorder=2,
-        )
-        for mname, (mk, sz, bold) in method_styles.items():
-            px, py = pts[mname]
-            fc = col if mname != "Uniform" else "white"
-            ec = "white" if mname != "Uniform" else col
-            ew = 0.8 if mname != "Uniform" else 1.25
-            ax1.scatter(px, py, c=fc, marker=mk, s=sz, edgecolors=ec, linewidths=ew, zorder=5 if bold else 4)
-
-    # Direct clean labels (zero overlaps!)
-    ann_a = [
-        # Qwen (top series, vermilion)
-        ("qwen", "BI+FO",    (14.70, 61.18), "BI+FO",    VERMILION, "left",   True,  False),
-        ("qwen", "FO-rank",  (13.55, 60.58), "FO-rank",  INK,       "left",   False, True),
-        ("qwen", "EvoPress", (13.40, 56.95), "EvoPress", VERMILION, "left",   True,  True),
-        ("qwen", "OWL",      (17.15, 58.05), "OWL",      INK,       "left",   False, True),
-        ("qwen", "Uniform",  (17.20, 59.58), "Uniform",  INK2,      "left",   False, True),
-        # Llama (lower series, navy)
-        ("llama", "BI+FO",    (15.25, 58.15), "BI+FO",    NAVY,      "left",   True,  False),
-        ("llama", "OWL",      (15.72, 56.50), "OWL",      INK,       "left",   False, False),
-        ("llama", "FO-rank",  (13.45, 55.25), "FO-rank",  INK,       "left",   False, True),
-        ("llama", "EvoPress", (14.70, 53.55), "EvoPress", NAVY,      "left",   True,  True),
-        ("llama", "Uniform",  (19.65, 54.45), "Uniform",  INK2,      "right",  False, False),
-    ]
-    for mkey, mname, (tx, ty), txt, col, ha, is_bold, use_l in ann_a:
-        px, py = pa[mkey][mname]
-        ax1.annotate(
-            txt, xy=(px, py), xytext=(tx, ty),
-            fontsize=5.4, color=col, fontweight="semibold" if is_bold else "normal",
-            ha=ha, va="center", arrowprops=leader if use_l else None, zorder=6,
-        )
-
-    # Series badges directly inside Panel (a)
-    ax1.text(19.95, 61.35, "Qwen2.5-7B-Inst.", fontsize=6.0, color=VERMILION, fontweight="semibold", ha="right", va="top")
-    ax1.text(19.95, 52.75, "Llama-3.1-8B", fontsize=6.0, color=NAVY, fontweight="semibold", ha="right", va="bottom")
-
-    ax1.set_xlabel("WikiText-2 PPL (← lower is better)")
-    ax1.set_ylabel("Seven-task accuracy (%)")
-    ax1.set_title("(a) Lowest PPL loses accuracy (40% FFN)", pad=6)
-    ax1.set_xlim(13.1, 20.3)
-    ax1.set_ylim(52.3, 62.0)
-    ax1.set_xticks([14, 16, 18, 20])
+    meth = [("BI+FO", "*", 130, "BI-med+FO"), ("OWL", "s", 44, "OWL"), ("FO-rank", "^", 52, "FO-rank"), ("EvoPress", "D", 40, "EvoPress")]
+    for mkey, col, filled in (("llama", NAVY, True), ("qwen", VERMILION, False)):
+        for mname, mk, sz, _ in meth:
+            px, py = pa[mkey][mname]
+            ax1.scatter(px, py, marker=mk, s=sz, zorder=4,
+                        c=col if filled else "white", edgecolors="white" if filled else col,
+                        linewidths=0.7 if filled else 1.3)
+    proxies = [Line2D([], [], ls="", marker=mk, ms=7.5 if mk == "*" else 5.6, mfc=INK2, mec="white", mew=0.5)
+               for _, mk, _, _ in meth]
+    ax1.legend(proxies, [lab for *_, lab in meth], loc="lower right", handletextpad=0.1,
+               borderaxespad=0.1, labelspacing=0.15, handlelength=1.0)
+    ax1.text(14.95, 60.55, "Qwen2.5", fontsize=11, color=VERMILION, ha="left", va="center", fontweight="semibold")
+    ax1.text(13.55, 53.1, "Llama-3.1", fontsize=11, color=NAVY, ha="left", va="center", fontweight="semibold")
+    ax1.set_xlabel("WikiText-2 PPL (lower is better)")
+    ax1.set_ylabel("Mean-7 (%)")
+    ax1.set_title("(a) 40% FFN pruning", loc="left")
+    ax1.set_xlim(13.45, 17.7)
+    ax1.set_ylim(50.5, 61.1)
+    ax1.set_xticks([14, 15, 16, 17])
+    ax1.set_yticks([52, 54, 56, 58, 60])
     style_axes(ax1, grid_axis="both")
 
-    # ================= Panel (b): Accuracy recovered per nat by band =================
-    b_models, b_res = load_panel_b()
-    x = np.arange(len(b_models))
-    w = 0.19
-    band_specs = [
-        ("single", "Single", SLATE_CLOUD, -1.5 * w),
-        ("early",  "Early",  PLUM,        -0.5 * w),
-        ("mid",    "Middle", NAVY,         0.5 * w),
-        ("late",   "Late",   VERMILION,    1.5 * w),
-    ]
-    for g, lab, col, dx in band_specs:
-        vals = [b_res[k][g] for k, _ in b_models]
-        bars = ax2.bar(x + dx, vals, w, color=col, edgecolor="white", linewidth=0.5, label=lab, zorder=3)
-        if g == "mid":
-            for bar, v in zip(bars, vals):
-                ax2.text(
-                    bar.get_x() + bar.get_width() / 2, v + 0.45, f"{v:.1f}",
-                    ha="center", va="bottom", fontsize=5.8, color=NAVY, fontweight="semibold",
-                )
-
+    # ---------- (b) pooled conversion rate per band, per-model rates as dots ----------
+    pooled, per = load_panel_b_pooled()
+    bands = [("early", "Early", PLUM), ("mid", "Middle", NAVY), ("late", "Late", VERMILION)]
+    x = np.arange(len(bands))
+    ax2.bar(x, [pooled[g] for g, _, _ in bands], 0.64, color=[c for _, _, c in bands], edgecolor="white", lw=0.6, zorder=2)
+    for i, (g, _, _) in enumerate(bands):
+        vals = [per[k][g] for k in ("llama", "mistral", "yi")]
+        ax2.scatter(np.full(3, i) + np.array([-0.16, 0.0, 0.16]), vals, s=16, c="white", edgecolors=INK, linewidths=0.7, zorder=3)
     ax2.set_xticks(x)
-    ax2.set_xticklabels([lbl for _, lbl in b_models], fontsize=6.6)
-    ax2.set_ylabel("Accuracy per nat (pp / nat)")
-    ax2.set_title("(b) Conversion rate by depth band", pad=6)
-    ax2.set_ylim(0, 24.5)
+    ax2.set_xticklabels([n for _, n, _ in bands])
+    ax2.set_ylabel("pp per nat")
+    ax2.set_title("(b) Conversion rate", loc="left")
+    ax2.set_ylim(0, 21)
     ax2.set_yticks([0, 5, 10, 15, 20])
-    ax2.legend(loc="upper left", ncol=2, frameon=False, fontsize=5.6,
-               columnspacing=0.8, handletextpad=0.3, handlelength=1.1, bbox_to_anchor=(0.0, 1.01))
+    ax2.tick_params(axis="x", length=0)
     style_axes(ax2, grid_axis="y")
 
-    # ================= Panel (c): 16 models sorted by BI_med =================
-    rows = sorted(load_b2_models(), key=lambda r: r["bi_med"])  # ascending so largest at top
-    prospective = {"nemo", "llama32"}  # only models that tested the >= 1.5 rule after it was set
-    win_style = {
-        "mid":   (NAVY, "o", "Middle (11)"),
-        "late":  (VERMILION, "s", "Late (3)"),
-        "early": (PLUM, "^", "Early (2)"),
-    }
-
-    ax3.axvspan(1.5, 3.32, color=POS_BG, lw=0, zorder=0)
+    # ---------- (c) dense ratio against middle-minus-late gain, coloured by winning band ----------
+    rows = load_b2_models()
+    prospective = {"nemo", "llama32"}
+    style = {"mid": (NAVY, "o", "Middle"), "late": (VERMILION, "s", "Late"), "early": (PLUM, "^", "Early")}
     ax3.axvline(1.5, color=NAVY, ls="--", lw=0.9, zorder=1)
-    ax3.axvline(1.0, color=SPINE, ls=":", lw=0.7, zorder=1)
-
-    ys = np.arange(len(rows))
+    ax3.axhline(0.0, color=SPINE, lw=0.6, zorder=1)
     seen = set()
-    ylabels = []
-    for yi, r in zip(ys, rows):
-        col, mk, leg = win_style[r["win"]]
-        lbl = leg if r["win"] not in seen else None
-        seen.add(r["win"])
+    for r in rows:
+        col, mk, name = style[r["win"]]
         is_p = r["key"] in prospective
-        ax3.plot([0.5, r["bi_med"]], [yi, yi], color=GRID, lw=0.8, zorder=1)
-        ax3.scatter(
-            r["bi_med"], yi, c=col, marker=mk, s=26 if not is_p else 34,
-            edgecolors=INK if is_p else "white", linewidths=1.05 if is_p else 0.65,
-            zorder=4, label=lbl,
-        )
-        name = r["label"].replace("Qwen2.5 (base)", "Qwen2.5-base").replace("Llama-3.1-8B", "Llama-3.1-8B")
-        ylabels.append(f"{name}*" if is_p else name)
+        ax3.scatter(r["bi_med"], r["m_minus_l"], c=col, marker=mk, s=42 if is_p else 32,
+                    edgecolors=INK if is_p else "white", linewidths=1.2 if is_p else 0.6, zorder=4,
+                    label=None if r["win"] in seen else name)
+        seen.add(r["win"])
+    h, l = ax3.get_legend_handles_labels()
+    order = [l.index(n) for n in ("Middle", "Late", "Early")]
+    ax3.legend([h[i] for i in order], [l[i] for i in order], loc="lower right",
+               handletextpad=0.1, borderaxespad=0.1, labelspacing=0.25)
+    ax3.set_xlabel("Dense BI-med ratio")
+    ax3.set_ylabel("Middle \u2212 late (pp)")
+    ax3.set_title("(c) 16 models", loc="left")
+    ax3.set_xlim(0.55, 3.25)
+    ax3.set_ylim(-12, 20)
+    ax3.set_xticks([1.0, 1.5, 2.0, 3.0])
+    ax3.set_xticklabels(["1", "1.5", "2", "3"])
+    ax3.set_yticks([-10, 0, 10, 20])
+    style_axes(ax3, grid_axis="y")
 
-    ax3.text(3.26, 0.25, r"$\geq 1.5$: 9/9 middle" + "\n(* tested after the\nthreshold was set)", fontsize=5.3,
-             color=NAVY, fontweight="semibold", ha="right", va="bottom", linespacing=1.2)
-
-    ax3.set_yticks(ys)
-    ax3.set_yticklabels(ylabels, fontsize=5.35)
-    for tick_lbl in ax3.get_yticklabels():
-        if tick_lbl.get_text().endswith("*"):
-            tick_lbl.set_fontweight("semibold")
-            tick_lbl.set_color(INK)
-    ax3.set_xlabel(r"Dense $\mathrm{BI}_{\mathrm{med}}$ (Mid / Late)")
-    ax3.set_title("(c) Band shifts across 16 models", pad=6)
-    ax3.set_xlim(0.55, 3.32)
-    ax3.set_ylim(-0.7, len(rows) - 0.3)
-    ax3.set_xticks([1.0, 1.5, 2.0, 2.5, 3.0])
-    h3, l3 = ax3.get_legend_handles_labels()
-    order3 = [l3.index(x) for x in ("Middle (11)", "Late (3)", "Early (2)")]
-    ax3.legend([h3[i] for i in order3], [l3[i] for i in order3], loc="lower right",
-               bbox_to_anchor=(1.01, 0.29), frameon=True,
-               facecolor="white", edgecolor="#E5E7EB", framealpha=0.92,
-               fontsize=5.35, handletextpad=0.25, labelspacing=0.25, borderpad=0.25)
-    style_axes(ax3, grid_axis="x")
-
-    fig.tight_layout(w_pad=1.05)
-    fig.savefig("paper/fig_teaser.pdf", bbox_inches="tight")
-    fig.savefig("paper/fig_teaser.png", dpi=240, bbox_inches="tight")
+    fig.tight_layout(w_pad=0.6, pad=0.2)
+    fig.savefig("paper/fig_teaser.pdf")
+    fig.savefig("paper/fig_teaser.png", dpi=240)
     plt.close(fig)
     print("Saved paper/fig_teaser.pdf")
 

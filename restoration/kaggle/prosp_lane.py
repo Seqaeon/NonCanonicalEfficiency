@@ -1,5 +1,5 @@
 """Push the two prospective-band kernels as soon as Kaggle GPU slots free up, poll them, download outputs."""
-import subprocess, time, os, sys
+import subprocess, time, os, sys, json
 K = "/home/seqaeon/.local/bin/kaggle"; U = "pearsejim01"
 B = "/home/seqaeon/Downloads/NonCanonicalEfficiency/restoration/kaggle/build"
 O = "/home/seqaeon/Downloads/NonCanonicalEfficiency/restoration/colab/results/kaggle_acl"
@@ -25,13 +25,22 @@ while time.time() - t0 < 14 * 3600:
     for s in slugs:
         if state[s] in ("DONE",): continue
         if state[s] == "PENDING":
+            pf = f"{B}/{s}/preflight.json"
+            if not os.path.exists(pf):
+                log(f"{s}: BLOCKED, no preflight.json (memory estimate required before any push)"); state[s] = "DONE"; continue
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import mem_preflight
+            est = mem_preflight.estimate(json.load(open(pf)))
+            if not est["ok"]:
+                log(f"{s}: BLOCKED by memory preflight: {est}"); state[s] = "DONE"; continue
+            log(f"{s}: preflight ok, worst {est['worst_phase']} {est['worst_gb']} GB / cap {est['cap_gb']} GB")
             out = kag("kernels", "push", "-p", f"{B}/{s}", "--accelerator", "NvidiaTeslaT4")
             if "Maximum batch GPU session" in out or "error" in out.lower():
                 log(f"{s}: push blocked ({out.splitlines()[-1][:90]})"); continue
             log(f"{s}: pushed: {out.splitlines()[-1][:120]}"); state[s] = "PUSHED"; qsince[s] = time.time(); continue
         st = status(s)
-        if st == "QUEUED" and time.time() - qsince.get(s, time.time()) > 900:
-            log(f"{s}: queued >15 min, delete + re-push"); kag("kernels", "delete", "-y", f"{U}/{s}"); time.sleep(20); state[s] = "PENDING"; continue
+        if st == "QUEUED" and time.time() - qsince.get(s, time.time()) > 300:
+            log(f"{s}: queued >5 min, delete + re-push"); kag("kernels", "delete", "-y", f"{U}/{s}"); time.sleep(20); state[s] = "PENDING"; continue
         if st != "QUEUED": qsince[s] = time.time()
         if st in ("COMPLETE", "ERROR", "CANCEL"):
             od = f"{O}/{s}"; os.makedirs(od, exist_ok=True)
@@ -40,4 +49,4 @@ while time.time() - t0 < 14 * 3600:
         else:
             log(f"{s}: {st}")
     if all(v == "DONE" for v in state.values()): log("ALL DONE"); break
-    time.sleep(180)
+    time.sleep(60)
